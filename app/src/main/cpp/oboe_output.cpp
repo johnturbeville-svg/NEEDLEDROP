@@ -24,7 +24,14 @@ bool OboeOutput::open() {
     LOGW("openStream failed: %s", oboe::convertToText(r));
     return false;
   }
-  return stream_->requestStart() == oboe::Result::OK;
+  const oboe::Result started = stream_->requestStart();
+  if (started != oboe::Result::OK) {
+    LOGW("requestStart failed: %s", oboe::convertToText(started));
+    stream_->close();
+    stream_.reset();  // so the next start() retries from scratch
+    return false;
+  }
+  return true;
 }
 
 bool OboeOutput::start() {
@@ -49,11 +56,12 @@ oboe::DataCallbackResult OboeOutput::onAudioReady(oboe::AudioStream*, void* audi
   return oboe::DataCallbackResult::Continue;
 }
 
-void OboeOutput::onErrorAfterClose(oboe::AudioStream*, oboe::Result error) {
+void OboeOutput::onErrorAfterClose(oboe::AudioStream* closed, oboe::Result error) {
   // Typically ErrorDisconnected: the output device changed (Bluetooth connected/disconnected).
   // Reopen on the new default device; the engine keeps its state.
   LOGW("stream closed: %s; reopening", oboe::convertToText(error));
   std::lock_guard<std::mutex> lk(mu_);
+  if (stream_.get() != closed) return;  // a stream we already stopped/replaced ourselves
   stream_.reset();
   if (wanted_) open();
 }

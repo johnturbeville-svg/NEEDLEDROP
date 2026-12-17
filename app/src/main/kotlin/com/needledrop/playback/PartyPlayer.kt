@@ -17,6 +17,8 @@ interface TrackAccess {
     /** Detached fd (ownership passes to the engine), or null if the file can't be opened. */
     suspend fun openFd(track: Track): Int?
     suspend fun extOf(trackId: Long): String?
+    /** After [openFd] failed: ids of every song on the same source if that whole source is gone (e.g. USB unplugged). */
+    suspend fun unreachableTracksWith(track: Track): Set<Long>
 }
 
 interface SettingsStore {
@@ -42,7 +44,8 @@ class PartyPlayer(
     var state = State.STOPPED
         private set
 
-    private var preloadedId: Long? = null
+    private var preloaded: Track? = null
+    private val preloadedId get() = preloaded?.id
     private var queueDirty = false
 
     init {
@@ -56,14 +59,17 @@ class PartyPlayer(
     private suspend fun prepare(t: Track): Prepared? {
         val a = access.analysisFor(t.id) ?: access.analyzeNow(t.id) ?: return null
         val ext = access.extOf(t.id) ?: return null
-        val fd = access.openFd(t) ?: return null
+        val fd = access.openFd(t) ?: run {
+            queue.discardAll(access.unreachableTracksWith(t))
+            return null
+        }
         val edges = Edges(a.durationSec, a.leadingSilenceSec, a.endOfAudioSec, a.fadeStartSec, a.coldEnding)
         return Prepared(fd, ext, computeGainDb(a.integratedLufs, targetLufs()), edges)
     }
 
     suspend fun start(order: PlayOrder) {
         queue.start(order)
-        preloadedId = null
+        preloaded = null
         playCurrent()
         queueDirty = false
     }
@@ -91,7 +97,7 @@ class PartyPlayer(
             val p = prepare(t)
             if (p != null) {
                 engine.setNext(p.fd, p.ext, p.gainDb, p.edges, t.id)
-                preloadedId = t.id
+                preloaded = t
                 return
             }
             queue.discard(t.id)
@@ -101,16 +107,23 @@ class PartyPlayer(
     suspend fun pump() {
         for (ev in engine.pollEvents()) {
             when (ev) {
-                is EngineEvent.TrackStarted -> if (ev.token == preloadedId) {
-                    preloadedId = null
+                is EngineEvent.TrackStarted -> preloaded?.takeIf { it.id == ev.token }?.let { started ->
+                    preloaded = null
+                    // the queue may have changed since this song was loaded: follow what is actually playing
+                    if (queue.peekNext()?.id != started.id) queue.playNext(started)
                     queue.advance()
                 }
                 is EngineEvent.NeedNext -> if (preloadedId == null) preloadNext()
                 is EngineEvent.TrackFailed -> {
-                    if (preloadedId == ev.token) preloadedId = null
+                    if (preloadedId == ev.token) preloaded = null
                     queue.discard(ev.token)
                 }
-                is EngineEvent.QueueEmpty -> state = State.STOPPED
+                // Stale if a preloaded song was handed to the engine after the old one ended: the engine starts it
+                // itself. Otherwise nothing was ready in time (slow analysis, unplugged stick): start the next one now.
+                is EngineEvent.QueueEmpty -> if (preloaded == null && state != State.STOPPED) {
+                    queue.advance()
+                    playCurrent()
+                }
             }
         }
         if (queueDirty) {
@@ -118,7 +131,7 @@ class PartyPlayer(
             val pre = preloadedId
             if (state != State.STOPPED && pre != null && queue.peekNext()?.id != pre) {
                 engine.clearNext()
-                preloadedId = null
+                preloaded = null
                 preloadNext()
             }
         }
@@ -149,7 +162,7 @@ class PartyPlayer(
     /** Re-applies the loudness target to songs loaded from now on (current song keeps its gain). */
     suspend fun setPartyBoost(on: Boolean) {
         settings.partyBoost = on
-        if (preloadedId != null) { engine.clearNext(); preloadedId = null; preloadNext() }
+        if (preloadedId != null) { engine.clearNext(); preloaded = null; preloadNext() }
     }
 
     companion object {

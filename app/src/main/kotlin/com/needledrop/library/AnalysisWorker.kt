@@ -13,9 +13,11 @@ import com.needledrop.AppGraph
 class AnalysisWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
     override suspend fun doWork(): Result {
         val repo = AppGraph.get(applicationContext).library
+        var last: List<Long>? = null
         while (!isStopped) {
             val batch = repo.pendingAnalysis(BATCH)
-            if (batch.isEmpty()) break
+            if (batch.isEmpty() || batch == last) break  // no progress (files unreadable right now): stop, don't spin
+            last = batch
             batch.forEach { if (!isStopped) repo.analyzeNow(it) }
         }
         return Result.success()

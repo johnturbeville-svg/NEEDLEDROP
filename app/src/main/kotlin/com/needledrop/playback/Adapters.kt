@@ -11,6 +11,7 @@ class LibraryTrackAccess(private val repo: LibraryRepository, private val files:
     override suspend fun analyzeNow(trackId: Long) = repo.analyzeNow(trackId)
     override suspend fun openFd(track: Track) = files.openFd(track.uri)
     override suspend fun extOf(trackId: Long) = repo.extOf(trackId)
+    override suspend fun unreachableTracksWith(track: Track) = repo.unreachableTracksWith(track.id)
 }
 
 class PrefsSettingsStore(context: Context) : SettingsStore {

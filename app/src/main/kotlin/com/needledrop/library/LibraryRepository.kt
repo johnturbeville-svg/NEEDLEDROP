@@ -63,8 +63,26 @@ class LibraryRepository(
                 dao.upsertSource(source.copy(mounted = false))
                 continue
             }
-            scanSource(source, tree)
+            try {
+                scanSource(source, tree)
+            } catch (e: Exception) {
+                if (e is kotlinx.coroutines.CancellationException) throw e
+                // volume removed or permission revoked mid-scan: treat the source as not connected
+                dao.upsertSource(source.copy(mounted = false))
+            }
         }
+    }
+
+    /**
+     * Called when a song can't be opened. If its whole source (e.g. a USB stick) is gone, marks the source
+     * not connected and returns all of its track ids so the party can skip them at once; else empty.
+     */
+    suspend fun unreachableTracksWith(trackId: Long): Set<Long> {
+        val t = dao.track(trackId) ?: return emptySet()
+        val source = dao.sources().firstOrNull { it.id == t.sourceId } ?: return emptySet()
+        if (trees(source.treeUri) != null) return emptySet()
+        dao.upsertSource(source.copy(mounted = false))
+        return dao.tracksOf(source.id).map { it.id }.toSet()
     }
 
     private suspend fun scanSource(source: SourceEntity, tree: DocumentTree) {
@@ -85,8 +103,12 @@ class LibraryRepository(
                 seen += dao.insertTrack(newTrack(source.id, e, ext, fp, if (initialImport) e.lastModifiedMs else now))
             }
         }
-        dao.markMissing(source.id, seen)
-        dao.upsertSource(source.copy(mounted = true, lastScanMs = now))
+        db.withTransaction {
+            // chunked: SQLite before Android 11 allows at most 999 bound variables per statement
+            dao.markAllMissing(source.id)
+            seen.chunked(500).forEach { dao.markPresent(it) }
+            dao.upsertSource(source.copy(mounted = true, lastScanMs = now))
+        }
         m3us.forEach { importM3u(source.id, it) }
     }
 

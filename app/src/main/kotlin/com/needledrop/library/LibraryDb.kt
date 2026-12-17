@@ -86,8 +86,8 @@ interface LibraryDao {
     @Query("SELECT * FROM tracks WHERE fingerprint = :fp") suspend fun trackByFingerprint(fp: String): TrackEntity?
     @Query("SELECT * FROM tracks WHERE id = :id") suspend fun track(id: Long): TrackEntity?
     @Query("SELECT * FROM tracks WHERE sourceId = :sourceId") suspend fun tracksOf(sourceId: Long): List<TrackEntity>
-    @Query("UPDATE tracks SET present = 0 WHERE sourceId = :sourceId AND id NOT IN (:seen)")
-    suspend fun markMissing(sourceId: Long, seen: List<Long>)
+    @Query("UPDATE tracks SET present = 0 WHERE sourceId = :sourceId") suspend fun markAllMissing(sourceId: Long)
+    @Query("UPDATE tracks SET present = 1 WHERE id IN (:ids)") suspend fun markPresent(ids: List<Long>)
     @Query("DELETE FROM tracks WHERE sourceId = :sourceId") suspend fun deleteTracksOf(sourceId: Long)
     @Query(
         "SELECT t.id, t.uri, t.relPath, t.ext, t.title, t.artist, t.album, t.year, t.genre, t.durationMs, " +
@@ -97,7 +97,10 @@ interface LibraryDao {
 
     @Upsert suspend fun upsertAnalysis(a: AnalysisEntity)
     @Query("SELECT * FROM analysis WHERE trackId = :id") suspend fun analysis(id: Long): AnalysisEntity?
-    @Query("SELECT id FROM tracks WHERE id NOT IN (SELECT trackId FROM analysis) ORDER BY id LIMIT :limit")
+    @Query(
+        "SELECT t.id FROM tracks t JOIN sources s ON s.id = t.sourceId " +
+            "WHERE t.present = 1 AND s.mounted = 1 AND t.id NOT IN (SELECT trackId FROM analysis) ORDER BY t.id LIMIT :limit",
+    )
     suspend fun pendingAnalysis(limit: Int): List<Long>
     @Query("SELECT COUNT(*) FROM analysis WHERE trackId IN (SELECT id FROM tracks)") fun analyzedCount(): Flow<Int>
     @Query("SELECT COUNT(*) FROM tracks") fun trackCount(): Flow<Int>

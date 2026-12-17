@@ -128,4 +128,14 @@ class PartyQueueTest {
         assertNotNull(again)
         assertTrue(again!!.id != pick.id)
     }
+
+    @Test
+    fun discardAllDropsEverySongOnce() {
+        queue.start(PlayOrder.ByDateAdded(false))
+        var changes = 0
+        queue.addListener { changes++ }
+        queue.discardAll(setOf(2L, 3L, 4L))
+        assertEquals(5L, queue.peekNext()?.id)
+        assertEquals(1, changes)
+    }
 }

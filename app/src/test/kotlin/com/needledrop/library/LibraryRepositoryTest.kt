@@ -21,7 +21,8 @@ import org.robolectric.RobolectricTestRunner
 private const val SRC = "content://tree/music"
 
 class FakeTree(val entries: MutableList<DocEntry> = mutableListOf()) : DocumentTree {
-    override fun walk(): Sequence<DocEntry> = entries.asSequence()
+    var failWalk = false
+    override fun walk(): Sequence<DocEntry> = if (failWalk) sequence { throw IllegalStateException("volume removed") } else entries.asSequence()
 }
 
 class FakeFiles : FileAccess {
@@ -250,5 +251,50 @@ class LibraryRepositoryTest {
         repo.rescan()
         repo.removeSource(SRC)
         assertTrue(repo.tracks().first().isEmpty())
+    }
+
+    @Test
+    fun pendingAnalysisSkipsUnmountedAndMissingTracks() = runTest {
+        repo.addSource(SRC, SourceKind.REMOVABLE, "Stick")
+        add("a.mp3", "fp-a"); add("b.mp3", "fp-b")
+        repo.rescan()
+        tree.entries.removeAt(1)
+        repo.rescan()  // b.mp3 is now missing
+        assertEquals(1, repo.pendingAnalysis(10).size)
+        mounted = false
+        repo.rescan()  // stick unplugged
+        assertTrue(repo.pendingAnalysis(10).isEmpty())
+    }
+
+    @Test
+    fun rescanSurvivesVolumeRemovedMidScan() = runTest {
+        repo.addSource(SRC, SourceKind.REMOVABLE, "Stick")
+        add("a.mp3", "fp-a")
+        repo.rescan()
+        tree.failWalk = true
+        repo.rescan()  // must not throw
+        assertFalse(repo.tracks().first().single().available)
+    }
+
+    @Test
+    fun rescanMarksMissingInLargeSources() = runTest {
+        repo.addSource(SRC, SourceKind.FOLDER, "Music")
+        repeat(1200) { add("t$it.mp3", "fp-$it", t = null) }
+        repo.rescan()
+        tree.entries.removeAt(0)
+        repo.rescan()
+        assertEquals(1, repo.tracks().first().count { !it.available })
+    }
+
+    @Test
+    fun unreachableSourceMarksAllItsTracksUnavailable() = runTest {
+        repo.addSource(SRC, SourceKind.REMOVABLE, "Stick")
+        add("a.mp3", "fp-a"); add("b.mp3", "fp-b")
+        repo.rescan()
+        val ids = repo.tracks().first().map { it.id }.toSet()
+        assertTrue(repo.unreachableTracksWith(ids.first()).isEmpty())  // still mounted
+        mounted = false
+        assertEquals(ids, repo.unreachableTracksWith(ids.first()))
+        assertTrue(repo.tracks().first().none { it.available })
     }
 }

@@ -175,23 +175,27 @@ struct Engine::Impl {
         n = std::min<int>(n, std::max(1, static_cast<int>(std::ceil(until * rate))));
       }
       float* o = out + 2 * done;
-      mixFading(o, n);
+      bool ended = false;
       if (cur) {
         const size_t got = cur->pull(voiceBuf, static_cast<size_t>(n));
         for (size_t i = 0; i < got * 2; ++i) o[i] += voiceBuf[i];
         if (got < static_cast<size_t>(n) && cur->drained()) {
           // track ended (cold end, short read, or read error): next starts right here
+          ended = true;
           retire(cur);
           if (next) {
+            // mix the fade only over the frames covered so far; the rest belongs to the next pass
+            mixFading(o, static_cast<int>(got));
             promoteNext();
             done += static_cast<int>(got);
             continue;
           }
-          if (!emptySent) {
-            emit(EngineEvent::QueueEmpty, 0);
-            emptySent = true;
-          }
         }
+      }
+      mixFading(o, n);
+      if (ended && !emptySent) {
+        emit(EngineEvent::QueueEmpty, 0);
+        emptySent = true;
       }
       done += n;
     }

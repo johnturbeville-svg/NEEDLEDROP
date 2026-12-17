@@ -82,6 +82,15 @@ class PartyQueue(
         changed()
     }
 
+    /** [discard] for many songs at once (e.g. a whole unplugged USB stick), with one change notification. */
+    fun discardAll(trackIds: Set<Long>) {
+        if (trackIds.isEmpty()) return
+        upNextIds.removeAll(trackIds)
+        played += trackIds
+        if (similarPeek?.id in trackIds) similarPeek = null
+        changed()
+    }
+
     fun playNext(track: Track) {
         upNextIds.remove(track.id)
         upNextIds.add(0, track.id)

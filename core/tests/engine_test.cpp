@@ -200,3 +200,15 @@ TEST(EngineTest, threadedModePlays) {
   e.render(out.data(), kBlock);
   EXPECT_GT(peak(out.data(), out.size()), 0.1f);
 }
+
+TEST(EngineTest, fadingVoiceIsNotMixedTwiceWhenTrackEndsMidBlock) {
+  nd::Engine e(kRate, false);
+  e.playNow(dec(std::vector<float>(10 * kRate * 2, 0.25f)), 0, cold(10), 1);
+  renderSec(e, 1.0);
+  // B fails (read error / USB unplug) mid-block while A is still fading out; C follows.
+  e.playNow(dec(silence(2, kRate), kRate, /*failAfter=*/5040), 0, cold(2), 2);
+  e.setNext(dec(silence(5, kRate)), 0, cold(5), 3);
+  auto out = renderSec(e, 0.5);
+  for (size_t i = 1; i < out.size() / 2; ++i)
+    ASSERT_LE(std::fabs(out[2 * i]), std::fabs(out[2 * (i - 1)]) + 1e-4f) << "fade jumped up at frame " << i;
+}

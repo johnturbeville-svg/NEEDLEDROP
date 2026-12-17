@@ -39,9 +39,12 @@ class FakeAccess : TrackAccess {
     val jit = mutableMapOf<Long, AnalysisEntity>()
     val jitCalls = mutableListOf<Long>()
     val unopenable = mutableSetOf<Long>()
+    val goneSource = mutableSetOf<Long>()
+    val openCalls = mutableListOf<Long>()
     override suspend fun analysisFor(trackId: Long) = analyses[trackId]
     override suspend fun analyzeNow(trackId: Long): AnalysisEntity? { jitCalls += trackId; return jit[trackId]?.also { analyses[trackId] = it } }
-    override suspend fun openFd(track: Track): Int? = if (track.id in unopenable) null else 7
+    override suspend fun openFd(track: Track): Int? { openCalls += track.id; return if (track.id in unopenable) null else 7 }
+    override suspend fun unreachableTracksWith(track: Track): Set<Long> = if (track.id in goneSource) goneSource else emptySet()
     override suspend fun extOf(trackId: Long) = "mp3"
 }
 
@@ -156,10 +159,59 @@ class PartyPlayerTest {
     }
 
     @Test
-    fun queueEmptyStops() = runTest {
+    fun queueEmptyStopsWhenNothingElseIsPlayable() = runTest {
+        access.unopenable += (2L..10L)
         player.start(PlayOrder.ByDateAdded(false))
         engine.events += EngineEvent.QueueEmpty(0)
         player.pump()
         assertEquals(PartyPlayer.State.STOPPED, player.state)
+    }
+
+    @Test
+    fun staleQueueEmptyIsIgnoredWhenNextAlreadyLoaded() = runTest {
+        player.start(PlayOrder.ByDateAdded(false))
+        engine.events += EngineEvent.NeedNext(1)
+        player.pump()  // preloads 2
+        // song 1 ended before the preload landed; the engine then started 2 straight away
+        engine.events += EngineEvent.QueueEmpty(0)
+        engine.events += EngineEvent.TrackStarted(2)
+        engine.events += EngineEvent.NeedNext(2)
+        player.pump()
+        assertEquals(PartyPlayer.State.PLAYING, player.state)
+        assertEquals(2L, queue.current?.id)
+        assertEquals(3L, engine.loads.last().token)
+    }
+
+    @Test
+    fun queueEmptyWithoutPreloadPlaysNextRightAway() = runTest {
+        player.start(PlayOrder.ByDateAdded(false))
+        engine.events += EngineEvent.QueueEmpty(0)
+        player.pump()
+        assertEquals(PartyPlayer.State.PLAYING, player.state)
+        assertEquals(FakeEngine.Load("now", 2, 6.0, Edges(200.0, 0.5, 199.0, 190.0, false)), engine.loads.last())
+    }
+
+    @Test
+    fun trackStartedFollowsWhatIsAudibleEvenIfQueueChanged() = runTest {
+        player.start(PlayOrder.ByDateAdded(false))
+        engine.events += EngineEvent.NeedNext(1)
+        player.pump()  // preloads 2
+        queue.playNext(lib[4])  // song 5 jumps the line, but 2 already started in the engine
+        engine.events += EngineEvent.TrackStarted(2)
+        player.pump()
+        assertEquals(2L, queue.current?.id)
+        assertEquals(5L, queue.upNext.first().id)
+        assertTrue(queue.upNext.none { it.id == 2L })
+    }
+
+    @Test
+    fun unpluggedSourceIsSkippedInOneGo() = runTest {
+        access.unopenable += (2L..9L)
+        access.goneSource += (2L..9L)
+        player.start(PlayOrder.ByDateAdded(false))
+        engine.events += EngineEvent.NeedNext(1)
+        player.pump()
+        assertEquals(10L, engine.loads.last().token)
+        assertEquals(1, access.openCalls.count { it in 2L..9L })
     }
 }

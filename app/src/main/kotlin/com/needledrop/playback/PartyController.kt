@@ -13,6 +13,7 @@ import com.needledrop.engine.NativeEngine
 import com.needledrop.library.FileAccess
 import com.needledrop.library.LibraryRepository
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.delay
@@ -54,7 +55,12 @@ class PartyController(
 
     @Volatile private var tracks: List<Track> = emptyList()
     @Volatile private var playlists: Map<Long, List<Long>> = emptyMap()
-    private val engine by lazy { NativeEngine().also { it.start() } }
+    @Volatile private var engineCreated = false
+    private val engine by lazy { NativeEngine().also { engineCreated = true } }
+    private var outputOn = false
+    private var outputIdleSinceMs = 0L
+    private var lastOutputAttemptMs = 0L
+    private var wasActive = false
     private val queue = PartyQueue({ tracks }, { playlists }, Random.Default)
     private val player by lazy { PartyPlayer(engine, LibraryTrackAccess(library, files), queue, settings) }
 
@@ -63,7 +69,11 @@ class PartyController(
 
     private val focusRequest = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
         .setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).setContentType(AudioAttributes.CONTENT_TYPE_MUSIC).build())
-        .setOnAudioFocusChangeListener { change -> scope.launch { apply(policy.onFocusChange(change)) } }
+        .setOnAudioFocusChangeListener { change ->
+            // pause right away (the player thread may be busy analysing a song); the policy then settles state
+            if (change == AudioManager.AUDIOFOCUS_LOSS || change == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT) pauseNow()
+            scope.launch { apply(policy.onFocusChange(change)) }
+        }
         .build()
 
     init {
@@ -74,9 +84,30 @@ class PartyController(
                     player.pump()
                     publish()
                 }
+                if (engineCreated) syncOutput()
                 delay(50)
             }
         }
+    }
+
+    /** Audio output runs only while playing (or briefly paused), so an idle party doesn't drain the battery. */
+    private fun syncOutput() {
+        val now = android.os.SystemClock.elapsedRealtime()
+        if (player.state == PartyPlayer.State.PLAYING) {
+            outputIdleSinceMs = 0
+            if (!outputOn && now - lastOutputAttemptMs >= 1000) {  // retry once a second if the device refused
+                lastOutputAttemptMs = now
+                outputOn = engine.start()
+            }
+        } else if (outputOn) {
+            if (outputIdleSinceMs == 0L) outputIdleSinceMs = now
+            if (now - outputIdleSinceMs >= OUTPUT_IDLE_STOP_MS) { engine.stop(); outputOn = false }
+        }
+    }
+
+    /** Thread-safe immediate silence; used where waiting for the player thread could leak sound to the phone speaker. */
+    private fun pauseNow() {
+        if (engineCreated) engine.pause()
     }
 
     private fun publish() {
@@ -94,7 +125,18 @@ class PartyController(
             partyBoost = settings.partyBoost,
             dndOn = dnd.enabled.value,
         )
+        val active = _state.value.active
+        if (wasActive && !active) partyOver()
+        wasActive = active
     }
+
+    /** The music ran out: give the phone back (alerts and audio focus). */
+    private fun partyOver() {
+        dnd.disable()
+        am.abandonAudioFocusRequest(focusRequest)
+    }
+
+    private fun focusGranted() = am.requestAudioFocus(focusRequest) != AudioManager.AUDIOFOCUS_REQUEST_FAILED
 
     private suspend fun apply(a: PlaybackPolicy.Action) {
         when (a) {
@@ -110,7 +152,7 @@ class PartyController(
     fun start(order: PlayOrder) = scope.launch {
         tracks = library.tracksSnapshot()
         playlists = library.playlists()
-        am.requestAudioFocus(focusRequest)
+        if (!focusGranted()) return@launch  // e.g. during a phone call
         am.setStreamVolume(AudioManager.STREAM_MUSIC, am.getStreamMaxVolume(AudioManager.STREAM_MUSIC), 0)
         player.start(order)
         _state.value = _state.value.copy(active = true)
@@ -128,15 +170,16 @@ class PartyController(
     }
 
     fun togglePause() = scope.launch {
-        if (player.state == PartyPlayer.State.PLAYING) player.pause() else {
-            am.requestAudioFocus(focusRequest)
-            player.resume()
-        }
+        if (player.state == PartyPlayer.State.PLAYING) player.pause() else if (focusGranted()) player.resume()
         publish()
     }
 
     fun skip() = scope.launch { player.skip(); publish() }
-    fun becomingNoisy() = scope.launch { apply(policy.onBecomingNoisy()) }
+    /** Bluetooth speaker gone: silence at once, from the caller's thread, so nothing plays out of the phone. */
+    fun becomingNoisy(): Job {
+        if (_state.value.active) pauseNow()
+        return scope.launch { apply(policy.onBecomingNoisy()) }
+    }
     fun volumeUp() = scope.launch { player.setVolume(settings.volume.up()); publish() }
     fun volumeDown() = scope.launch { player.setVolume(settings.volume.down()); publish() }
     fun setVolumeLevel(level: Int) = scope.launch {
@@ -156,6 +199,10 @@ class PartyController(
         val ok = if (dnd.enabled.value) { dnd.disable(); true } else dnd.enable()
         scope.launch { publish() }
         return ok
+    }
+
+    companion object {
+        private const val OUTPUT_IDLE_STOP_MS = 30_000L
     }
 
     fun endSession() = scope.launch {
