@@ -1,15 +1,152 @@
 package com.needledrop.ui
 
+import android.Manifest
+import android.content.Intent
+import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.activity.viewModels
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Text
-import com.needledrop.engine.NativeEngine
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.Surface
+import androidx.compose.material3.VerticalDivider
+import androidx.compose.material3.adaptive.currentWindowAdaptiveInfo
+import androidx.compose.material3.darkColorScheme
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.window.core.layout.WindowWidthSizeClass
+import com.needledrop.library.PlaylistSummary
+import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
+    private val vm: PartyViewModel by viewModels()
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        setContent { MaterialTheme { Text("Needledrop ${NativeEngine.version}") } }
+        setContent {
+            MaterialTheme(colorScheme = darkColorScheme()) {
+                Surface(Modifier.fillMaxSize().safeDrawingPadding()) { App(vm) }
+            }
+        }
+    }
+}
+
+private enum class Screen { Party, Settings }
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun App(vm: PartyViewModel) {
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    val s by vm.state.collectAsState()
+    val tracks by vm.tracks.collectAsState()
+    val progress by vm.progress.collectAsState()
+    val sources by vm.sources.collectAsState()
+    val playlists by vm.playlists.collectAsState()
+    val scanning by vm.scanning.collectAsState()
+    val onboarded by vm.onboarded.collectAsState()
+    var screen by remember { mutableStateOf(Screen.Party) }
+    var showOrder by remember { mutableStateOf(false) }
+    var showQueue by remember { mutableStateOf(false) }
+    var exporting by remember { mutableStateOf<PlaylistSummary?>(null) }
+    val scope = rememberCoroutineScope()
+
+    val notif = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {}
+    LaunchedEffect(Unit) { if (Build.VERSION.SDK_INT >= 33) notif.launch(Manifest.permission.POST_NOTIFICATIONS) }
+
+    val pickFolder = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri: Uri? ->
+        if (uri != null) {
+            ctx.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            vm.addSource(uri.toString())
+        }
+    }
+    val export = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("audio/x-mpegurl")) { uri: Uri? ->
+        val p = exporting
+        if (uri != null && p != null) scope.launch {
+            val text = vm.exportM3u(p.id)
+            ctx.contentResolver.openOutputStream(uri)?.use { it.write(text.toByteArray()) }
+        }
+        exporting = null
+    }
+
+    if (!onboarded) {
+        Onboarding(sources, progress, scanning, { pickFolder.launch(null) }, vm::analyze, vm::finishOnboarding)
+        return
+    }
+
+    if (screen == Screen.Settings) {
+        BackHandler { screen = Screen.Party }
+        SettingsScreen(
+            s.partyBoost, s.volume, sources, progress, scanning, playlists,
+            onPartyBoost = { vm.party.setPartyBoost(it) },
+            onSteps = { vm.party.setVolumeSteps(it) },
+            onCap = { vm.party.setVolumeCap(it) },
+            onAddSource = { pickFolder.launch(null) },
+            onRemoveSource = vm::removeSource,
+            onRescan = { vm.rescan() },
+            onAnalyze = vm::analyze,
+            onExport = { exporting = it; export.launch("${it.name}.m3u8") },
+            onBack = { screen = Screen.Party },
+        )
+        return
+    }
+
+    val wide = currentWindowAdaptiveInfo().windowSizeClass.windowWidthSizeClass != WindowWidthSizeClass.COMPACT
+    val party = @Composable { m: Modifier ->
+        PartyScreen(
+            s,
+            onStart = { showOrder = true },
+            onPlayPause = { vm.party.togglePause() },
+            onSkip = { vm.party.skip() },
+            onVolumeDown = { vm.party.volumeDown() },
+            onVolumeUp = { vm.party.volumeUp() },
+            onDnd = {
+                when (PartyUiLogic.dndAction(vm.party.dnd.hasAccess(), s.dndOn)) {
+                    DndAction.Toggle -> vm.party.toggleDnd()
+                    DndAction.OpenSettings -> ctx.startActivity(SystemIntents.dndAccess())
+                }
+            },
+            onOrder = { showOrder = true },
+            onQueue = if (wide) null else ({ showQueue = true }),
+            onSettings = { screen = Screen.Settings },
+            modifier = m,
+        )
+    }
+    val queue = @Composable { m: Modifier ->
+        QueueScreen(s.upNext, tracks, { vm.party.playNext(it) }, { a, b -> vm.party.move(a, b) }, { vm.party.remove(it) },
+            { name -> vm.savePlaylist(name, s.upNext.map { it.id }) }, m)
+    }
+
+    if (wide) {
+        Row(Modifier.fillMaxSize()) {
+            party(Modifier.weight(1f))
+            VerticalDivider()
+            queue(Modifier.weight(1f))
+        }
+    } else {
+        party(Modifier)
+    }
+
+    if (showQueue) ModalBottomSheet(onDismissRequest = { showQueue = false }) { queue(Modifier) }
+    if (showOrder) ModalBottomSheet(onDismissRequest = { showOrder = false }) {
+        OrderPicker(tracks, playlists, onPick = {
+            if (s.active) vm.party.switchOrder(it) else vm.party.start(it)
+            showOrder = false
+        })
     }
 }
