@@ -14,6 +14,7 @@ include(FetchContent)
 add_library(nd_third_party STATIC
   ${CMAKE_CURRENT_SOURCE_DIR}/third_party/impl.c
   ${CMAKE_CURRENT_SOURCE_DIR}/third_party/ebur128/ebur128.c
+  ${CMAKE_CURRENT_SOURCE_DIR}/third_party/ebur128/ebur128/once.pthread.c
   ${CMAKE_CURRENT_SOURCE_DIR}/third_party/speexdsp/resample.c)
 target_include_directories(nd_third_party
   PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/third_party/ebur128
