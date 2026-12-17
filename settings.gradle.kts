@@ -18,4 +18,6 @@ include(":domain")
 // -Pnd.android=false builds only the pure-Kotlin modules (no Android SDK needed).
 if (providers.gradleProperty("nd.android").orNull != "false") {
     include(":app")
+    include(":spike-dualoutput")
+    project(":spike-dualoutput").projectDir = file("spike/dualoutput")
 }
