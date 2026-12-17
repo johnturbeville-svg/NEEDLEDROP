@@ -8,6 +8,7 @@ import com.needledrop.domain.YearTags
 import com.needledrop.domain.engine.FastAnalysis
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 
 /** One file found while walking a source. [relPath] is '/'-separated, relative to the source root. */
@@ -128,6 +129,8 @@ class LibraryRepository(
                 available = it.present && it.mounted)
         }
     }
+
+    suspend fun tracksSnapshot(): List<Track> = tracks().first()
 
     suspend fun extOf(trackId: Long): String? = dao.track(trackId)?.ext
 

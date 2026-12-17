@@ -1,0 +1,165 @@
+package com.needledrop.playback
+
+import com.needledrop.domain.PartyQueue
+import com.needledrop.domain.PlayOrder
+import com.needledrop.domain.Track
+import com.needledrop.domain.VolumeSettings
+import com.needledrop.domain.engine.Edges
+import com.needledrop.domain.engine.EngineApi
+import com.needledrop.domain.engine.EngineEvent
+import com.needledrop.library.AnalysisEntity
+import kotlinx.coroutines.test.runTest
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import kotlin.random.Random
+
+class FakeEngine : EngineApi {
+    data class Load(val kind: String, val token: Long, val gainDb: Double, val edges: Edges)
+    val loads = mutableListOf<Load>()
+    val events = ArrayDeque<EngineEvent>()
+    var cleared = 0
+    var skipped = 0
+    var paused = false
+    var lastMasterGain = -1f
+    override fun playNow(fd: Int, ext: String, gainDb: Double, edges: Edges, token: Long) = true.also { loads += Load("now", token, gainDb, edges) }
+    override fun setNext(fd: Int, ext: String, gainDb: Double, edges: Edges, token: Long) = true.also { loads += Load("next", token, gainDb, edges) }
+    override fun clearNext() { cleared++ }
+    override fun skip() { skipped++ }
+    override fun pause() { paused = true }
+    override fun resume() { paused = false }
+    override fun setMasterGain(linear: Float) { lastMasterGain = linear }
+    override fun positionSec() = 0.0
+    override fun nextTransitionAtSec() = -1.0
+    override fun pollEvents(): List<EngineEvent> = events.toList().also { events.clear() }
+}
+
+class FakeAccess : TrackAccess {
+    val analyses = mutableMapOf<Long, AnalysisEntity>()
+    val jit = mutableMapOf<Long, AnalysisEntity>()
+    val jitCalls = mutableListOf<Long>()
+    val unopenable = mutableSetOf<Long>()
+    override suspend fun analysisFor(trackId: Long) = analyses[trackId]
+    override suspend fun analyzeNow(trackId: Long): AnalysisEntity? { jitCalls += trackId; return jit[trackId]?.also { analyses[trackId] = it } }
+    override suspend fun openFd(track: Track): Int? = if (track.id in unopenable) null else 7
+    override suspend fun extOf(trackId: Long) = "mp3"
+}
+
+class FakeSettings(boost: Boolean = false) : SettingsStore {
+    override var partyBoost = boost
+    override var volume = VolumeSettings(100, 60, null)
+}
+
+fun analysis(id: Long, lufs: Double = -20.0) = AnalysisEntity(id, failed = false, integratedLufs = lufs, durationSec = 200.0,
+    leadingSilenceSec = 0.5, endOfAudioSec = 199.0, fadeStartSec = 190.0, coldEnding = false)
+
+class PartyPlayerTest {
+    private val lib = (1L..10L).map { Track(it, "u$it", "S$it", "A${it % 3}", "Al", 1980, "Rock", 200_000, it, true) }
+    private val queue = PartyQueue({ lib }, { emptyMap() }, Random(1))
+    private val engine = FakeEngine()
+    private val access = FakeAccess().apply { lib.forEach { analyses[it.id] = analysis(it.id) } }
+    private val settings = FakeSettings()
+    private val player = PartyPlayer(engine, access, queue, settings, computeGainDb = { lufs, target -> target - lufs }, gainFor = { it.level / 100f })
+
+    @Test
+    fun startPlaysCurrentWithTargetGain() = runTest {
+        player.start(PlayOrder.ByDateAdded(false))
+        assertEquals(FakeEngine.Load("now", 1, 6.0, Edges(200.0, 0.5, 199.0, 190.0, false)), engine.loads.single())
+    }
+
+    @Test
+    fun needNextLoadsPeekWithTargetGain() = runTest {
+        player.start(PlayOrder.ByDateAdded(false))
+        engine.events += EngineEvent.TrackStarted(1)
+        engine.events += EngineEvent.NeedNext(1)
+        player.pump()
+        val next = engine.loads.last()
+        assertEquals("next", next.kind)
+        assertEquals(2L, next.token)
+        assertEquals(6.0, next.gainDb, 0.0)
+    }
+
+    @Test
+    fun partyBoostUsesMinus10() = runTest {
+        settings.partyBoost = true
+        player.start(PlayOrder.ByDateAdded(false))
+        assertEquals(10.0, engine.loads.single().gainDb, 0.0)
+    }
+
+    @Test
+    fun missingAnalysisRunsJustInTime() = runTest {
+        access.analyses.remove(2L)
+        access.jit[2L] = analysis(2L, lufs = -8.0)
+        player.start(PlayOrder.ByDateAdded(false))
+        engine.events += EngineEvent.NeedNext(1)
+        player.pump()
+        assertEquals(listOf(2L), access.jitCalls)
+        assertEquals(-6.0, engine.loads.last().gainDb, 0.0)
+    }
+
+    @Test
+    fun undecodableNextIsDiscardedAndAnotherLoaded() = runTest {
+        access.analyses.remove(2L)  // jit returns null -> undecodable
+        player.start(PlayOrder.ByDateAdded(false))
+        engine.events += EngineEvent.NeedNext(1)
+        player.pump()
+        assertEquals(3L, engine.loads.last().token)
+    }
+
+    @Test
+    fun trackFailedAdvances() = runTest {
+        player.start(PlayOrder.ByDateAdded(false))
+        engine.events += EngineEvent.NeedNext(1)
+        player.pump()
+        engine.events += EngineEvent.TrackFailed(2)
+        engine.events += EngineEvent.NeedNext(2)
+        player.pump()
+        assertEquals(3L, engine.loads.last().token)
+        assertTrue(queue.upNext.none { it.id == 2L })
+    }
+
+    @Test
+    fun trackStartedAdvancesQueue() = runTest {
+        player.start(PlayOrder.ByDateAdded(false))
+        engine.events += EngineEvent.NeedNext(1)
+        player.pump()
+        engine.events += EngineEvent.TrackStarted(2)
+        player.pump()
+        assertEquals(2L, queue.current?.id)
+    }
+
+    @Test
+    fun queueChangeReplacesPreloadedNext() = runTest {
+        player.start(PlayOrder.ByDateAdded(false))
+        engine.events += EngineEvent.NeedNext(1)
+        player.pump()
+        queue.playNext(lib[6])
+        player.pump()
+        assertEquals(1, engine.cleared)
+        assertEquals(7L, engine.loads.last().token)
+    }
+
+    @Test
+    fun unopenableFileIsDiscarded() = runTest {
+        access.unopenable += 2L
+        player.start(PlayOrder.ByDateAdded(false))
+        engine.events += EngineEvent.NeedNext(1)
+        player.pump()
+        assertEquals(3L, engine.loads.last().token)
+    }
+
+    @Test
+    fun volumeAppliesMasterGain() = runTest {
+        player.setVolume(VolumeSettings(100, 40, null))
+        assertEquals(0.4f, engine.lastMasterGain)
+        assertEquals(40, settings.volume.level)
+    }
+
+    @Test
+    fun queueEmptyStops() = runTest {
+        player.start(PlayOrder.ByDateAdded(false))
+        engine.events += EngineEvent.QueueEmpty(0)
+        player.pump()
+        assertEquals(PartyPlayer.State.STOPPED, player.state)
+    }
+}

@@ -1,0 +1,35 @@
+package com.needledrop.playback
+
+import android.content.Context
+import com.needledrop.domain.Track
+import com.needledrop.domain.VolumeSettings
+import com.needledrop.library.FileAccess
+import com.needledrop.library.LibraryRepository
+
+class LibraryTrackAccess(private val repo: LibraryRepository, private val files: FileAccess) : TrackAccess {
+    override suspend fun analysisFor(trackId: Long) = repo.analysisFor(trackId)
+    override suspend fun analyzeNow(trackId: Long) = repo.analyzeNow(trackId)
+    override suspend fun openFd(track: Track) = files.openFd(track.uri)
+    override suspend fun extOf(trackId: Long) = repo.extOf(trackId)
+}
+
+class PrefsSettingsStore(context: Context) : SettingsStore {
+    private val prefs = context.getSharedPreferences("needledrop", Context.MODE_PRIVATE)
+
+    override var partyBoost: Boolean
+        get() = prefs.getBoolean("partyBoost", false)
+        set(v) = prefs.edit().putBoolean("partyBoost", v).apply()
+
+    override var volume: VolumeSettings
+        get() {
+            val d = VolumeSettings.DEFAULT
+            val steps = prefs.getInt("volSteps", d.steps).takeIf { it in VolumeSettings.ALLOWED_STEPS } ?: d.steps
+            val cap = prefs.getInt("volCap", -1).takeIf { it in 0..100 }
+            return VolumeSettings(steps, prefs.getInt("volLevel", d.level).coerceIn(0, steps), cap)
+        }
+        set(v) = prefs.edit().putInt("volSteps", v.steps).putInt("volLevel", v.level).putInt("volCap", v.capPercent ?: -1).apply()
+
+    var onboarded: Boolean
+        get() = prefs.getBoolean("onboarded", false)
+        set(v) = prefs.edit().putBoolean("onboarded", v).apply()
+}

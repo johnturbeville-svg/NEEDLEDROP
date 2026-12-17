@@ -74,6 +74,14 @@ class PartyQueue(
 
     fun skip(): Track? = advance()
 
+    /** Drops a song that could not be loaded (e.g. undecodable) so it is never offered again this session. */
+    fun discard(trackId: Long) {
+        upNextIds.remove(trackId)
+        played += trackId
+        if (similarPeek?.id == trackId) similarPeek = null
+        changed()
+    }
+
     fun playNext(track: Track) {
         upNextIds.remove(track.id)
         upNextIds.add(0, track.id)

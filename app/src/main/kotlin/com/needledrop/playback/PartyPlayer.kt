@@ -1,0 +1,160 @@
+package com.needledrop.playback
+
+import com.needledrop.domain.PartyQueue
+import com.needledrop.domain.PlayOrder
+import com.needledrop.domain.Track
+import com.needledrop.domain.VolumeSettings
+import com.needledrop.domain.engine.Edges
+import com.needledrop.domain.engine.EngineApi
+import com.needledrop.domain.engine.EngineEvent
+import com.needledrop.engine.NativeEngine
+import com.needledrop.library.AnalysisEntity
+
+/** What the player needs from the library. */
+interface TrackAccess {
+    suspend fun analysisFor(trackId: Long): AnalysisEntity?
+    suspend fun analyzeNow(trackId: Long): AnalysisEntity?
+    /** Detached fd (ownership passes to the engine), or null if the file can't be opened. */
+    suspend fun openFd(track: Track): Int?
+    suspend fun extOf(trackId: Long): String?
+}
+
+interface SettingsStore {
+    var partyBoost: Boolean
+    var volume: VolumeSettings
+}
+
+/**
+ * Glue between the live [PartyQueue] and the audio engine: keeps the engine's "next" slot in sync with
+ * the queue, analyzes just in time, applies loudness targets and volume, and drops unplayable songs.
+ * Call [pump] regularly (the service does every ~50 ms) to process engine events.
+ */
+class PartyPlayer(
+    private val engine: EngineApi,
+    private val access: TrackAccess,
+    val queue: PartyQueue,
+    private val settings: SettingsStore,
+    private val computeGainDb: (Double, Double) -> Double = NativeEngine::computeGainDb,
+    private val gainFor: (VolumeSettings) -> Float = { NativeEngine.volumeStepToGain(it.level, it.steps, it.capStep) },
+) {
+    enum class State { STOPPED, PLAYING, PAUSED }
+
+    var state = State.STOPPED
+        private set
+
+    private var preloadedId: Long? = null
+    private var queueDirty = false
+
+    init {
+        queue.addListener { queueDirty = true }
+    }
+
+    private data class Prepared(val fd: Int, val ext: String, val gainDb: Double, val edges: Edges)
+
+    private fun targetLufs() = if (settings.partyBoost) PARTY_BOOST_LUFS else BALANCED_LUFS
+
+    private suspend fun prepare(t: Track): Prepared? {
+        val a = access.analysisFor(t.id) ?: access.analyzeNow(t.id) ?: return null
+        val ext = access.extOf(t.id) ?: return null
+        val fd = access.openFd(t) ?: return null
+        val edges = Edges(a.durationSec, a.leadingSilenceSec, a.endOfAudioSec, a.fadeStartSec, a.coldEnding)
+        return Prepared(fd, ext, computeGainDb(a.integratedLufs, targetLufs()), edges)
+    }
+
+    suspend fun start(order: PlayOrder) {
+        queue.start(order)
+        preloadedId = null
+        playCurrent()
+        queueDirty = false
+    }
+
+    /** Plays queue.current right away (fading out whatever is playing), skipping unplayable songs. */
+    private suspend fun playCurrent() {
+        repeat(MAX_ATTEMPTS) {
+            val t = queue.current ?: run { state = State.STOPPED; return }
+            val p = prepare(t)
+            if (p != null) {
+                engine.playNow(p.fd, p.ext, p.gainDb, p.edges, t.id)
+                engine.setMasterGain(gainFor(settings.volume))
+                if (state == State.PAUSED) engine.resume()
+                state = State.PLAYING
+                return
+            }
+            queue.advance()
+        }
+        state = State.STOPPED
+    }
+
+    private suspend fun preloadNext() {
+        repeat(MAX_ATTEMPTS) {
+            val t = queue.peekNext() ?: return
+            val p = prepare(t)
+            if (p != null) {
+                engine.setNext(p.fd, p.ext, p.gainDb, p.edges, t.id)
+                preloadedId = t.id
+                return
+            }
+            queue.discard(t.id)
+        }
+    }
+
+    suspend fun pump() {
+        for (ev in engine.pollEvents()) {
+            when (ev) {
+                is EngineEvent.TrackStarted -> if (ev.token == preloadedId) {
+                    preloadedId = null
+                    queue.advance()
+                }
+                is EngineEvent.NeedNext -> if (preloadedId == null) preloadNext()
+                is EngineEvent.TrackFailed -> {
+                    if (preloadedId == ev.token) preloadedId = null
+                    queue.discard(ev.token)
+                }
+                is EngineEvent.QueueEmpty -> state = State.STOPPED
+            }
+        }
+        if (queueDirty) {
+            queueDirty = false
+            val pre = preloadedId
+            if (state != State.STOPPED && pre != null && queue.peekNext()?.id != pre) {
+                engine.clearNext()
+                preloadedId = null
+                preloadNext()
+            }
+        }
+    }
+
+    suspend fun skip() {
+        if (preloadedId != null) {
+            engine.skip()  // engine starts the preloaded song; TrackStarted advances the queue
+        } else {
+            queue.advance()
+            playCurrent()
+        }
+    }
+
+    fun pause() {
+        if (state == State.PLAYING) { engine.pause(); state = State.PAUSED }
+    }
+
+    fun resume() {
+        if (state == State.PAUSED) { engine.resume(); state = State.PLAYING }
+    }
+
+    fun setVolume(v: VolumeSettings) {
+        settings.volume = v
+        engine.setMasterGain(gainFor(v))
+    }
+
+    /** Re-applies the loudness target to songs loaded from now on (current song keeps its gain). */
+    suspend fun setPartyBoost(on: Boolean) {
+        settings.partyBoost = on
+        if (preloadedId != null) { engine.clearNext(); preloadedId = null; preloadNext() }
+    }
+
+    companion object {
+        const val BALANCED_LUFS = -14.0
+        const val PARTY_BOOST_LUFS = -10.0
+        private const val MAX_ATTEMPTS = 25
+    }
+}

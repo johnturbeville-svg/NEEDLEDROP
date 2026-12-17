@@ -7,6 +7,8 @@ import com.needledrop.library.AndroidDocumentTree
 import com.needledrop.library.AndroidFileAccess
 import com.needledrop.library.LibraryDb
 import com.needledrop.library.LibraryRepository
+import com.needledrop.playback.PartyController
+import com.needledrop.playback.PrefsSettingsStore
 
 /** Process-wide singletons (manual DI). */
 class AppGraph private constructor(context: Context) {
@@ -14,12 +16,18 @@ class AppGraph private constructor(context: Context) {
 
     val db: LibraryDb = Room.databaseBuilder(app, LibraryDb::class.java, "library.db").build()
 
+    val files = AndroidFileAccess(app)
+
     val library = LibraryRepository(
         db = db,
         trees = { AndroidDocumentTree.openIfAvailable(app, it) },
-        files = AndroidFileAccess(app),
+        files = files,
         analyzer = { fd, ext -> NativeEngine.analyzeFast(fd, ext) },
     )
+
+    val settings = PrefsSettingsStore(app)
+
+    val party: PartyController by lazy { PartyController(app, library, files, settings) }
 
     companion object {
         @Volatile private var instance: AppGraph? = null

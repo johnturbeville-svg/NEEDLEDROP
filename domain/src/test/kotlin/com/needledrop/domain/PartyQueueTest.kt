@@ -106,4 +106,26 @@ class PartyQueueTest {
         assertNull(queue.current)
         assertNull(queue.advance())
     }
+
+    @Test
+    fun discardDropsSongAndNeverPlaysIt() {
+        queue.start(PlayOrder.ByDateAdded(false))
+        queue.discard(2L)
+        assertEquals(3L, queue.peekNext()?.id)
+        queue.start(PlayOrder.ShufflePlaylist(1))
+        val p = queue.peekNext()!!
+        queue.discard(p.id)
+        assertTrue(queue.peekNext()?.id != p.id)
+    }
+
+    @Test
+    fun discardOfSimilarPickChoosesAnother() {
+        queue.start(PlayOrder.ShufflePlaylist(1))
+        repeat(2) { queue.advance() }
+        val pick = queue.peekNext()!!
+        queue.discard(pick.id)
+        val again = queue.peekNext()
+        assertNotNull(again)
+        assertTrue(again!!.id != pick.id)
+    }
 }

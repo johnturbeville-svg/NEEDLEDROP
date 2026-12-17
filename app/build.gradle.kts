@@ -53,6 +53,9 @@ dependencies {
     ksp(libs.room.compiler)
     implementation(libs.coroutines.android)
     implementation(libs.work.runtime)
+    implementation(libs.media3.session)
+    implementation(libs.media3.common)
+    implementation(libs.androidx.lifecycle.service)
 
     testImplementation(libs.junit4)
     testImplementation(libs.robolectric)
