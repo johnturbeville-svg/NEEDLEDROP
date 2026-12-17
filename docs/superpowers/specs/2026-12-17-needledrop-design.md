@@ -238,9 +238,24 @@ takes over.
 
 ## 12. Pending from owner
 
-- Phone make/model and Android version → sets minimum Android version and is the
-  test device for the dual-output and lock-screen-volume spikes. Default until
-  known: minimum Android 10 (API 29).
+- ~~Phone~~ → owner's test device: **Samsung Galaxy Z Fold 8 Ultra** (foldable,
+  USB-C only — no headphone jack; Samsung One UI). Minimum supported Android stays
+  10 (API 29) so friends' phones work.
+
+### Foldable layouts (builder's proposal, approved with design)
+- **Cover screen (folded):** Party Mode now-playing + controls; phone-sized layout.
+- **Inner screen (unfolded):** Party Mode with up-next queue beside now-playing;
+  DJ Mode full two-deck layout.
+- **Flex mode (half-folded, tabletop):** DJ Mode splits like a controller —
+  waveforms on the top half, decks/mixer controls on the bottom half.
+- Survive fold/unfold without interrupting audio (audio lives in the service,
+  not the activity).
+
+### Samsung-specific risks
+- One UI "Sleeping apps" / battery management can kill background playback;
+  onboarding must guide the user to set Needledrop to "Unrestricted".
+- Headphone cue needs USB-C headphones (or a USB-C dongle) while master goes to
+  Bluetooth; simultaneous routing is the spike in section 10 step 2.
 - ~~GitHub account~~ → repository: github.com/johnturbeville-svg/NEEDLEDROP.
 
 ## 13. Left to the builder
