@@ -1,0 +1,129 @@
+package com.needledrop.domain
+
+import kotlin.random.Random
+
+/**
+ * The live Party Mode queue: a play order plus the user's edits (play next, reorder, remove).
+ * Never repeats a song within a session; when the order runs out it keeps going with similar songs.
+ * Availability is re-read from [libraryProvider] on every query, so a removed USB drive's songs are skipped.
+ */
+class PartyQueue(
+    private val libraryProvider: () -> List<Track>,
+    private val playlists: () -> Map<Long, List<Long>>,
+    private val random: Random,
+) {
+    var current: Track? = null
+        private set
+    var order: PlayOrder? = null
+        private set
+
+    private val upNextIds = mutableListOf<Long>()
+    private val played = mutableSetOf<Long>()
+    private var similarPeek: Track? = null
+    private val listeners = mutableListOf<(PartyQueue) -> Unit>()
+
+    private fun availableById() = libraryProvider().filter { it.available }.associateBy { it.id }
+
+    /** Upcoming songs from the play order (available ones only). Does not include "keep going" picks. */
+    val upNext: List<Track>
+        get() {
+            val byId = availableById()
+            return upNextIds.mapNotNull { byId[it] }
+        }
+
+    fun addListener(l: (PartyQueue) -> Unit) {
+        listeners += l
+    }
+
+    private fun changed() = listeners.forEach { it(this) }
+
+    fun start(order: PlayOrder) {
+        this.order = order
+        played.clear()
+        similarPeek = null
+        val q = QueueBuilder.build(order, libraryProvider(), playlists(), random)
+        current = q.firstOrNull()
+        current?.let { played += it.id }
+        upNextIds.clear()
+        upNextIds += q.drop(1).map { it.id }
+        changed()
+    }
+
+    /** What the engine should preload as the next song. */
+    fun peekNext(): Track? {
+        upNext.firstOrNull()?.let { return it }
+        val last = current ?: return null
+        val cached = similarPeek
+        val lib = libraryProvider()
+        if (cached != null && lib.any { it.id == cached.id && it.available } && cached.id !in played) return cached
+        return Similar.pick(last, lib, played, random).also { similarPeek = it }
+    }
+
+    fun advance(): Track? {
+        val next = peekNext()
+        if (next != null) {
+            val idx = upNextIds.indexOf(next.id)
+            if (idx >= 0) repeat(idx + 1) { upNextIds.removeAt(0) }  // also drops unavailable ones before it
+            played += next.id
+        }
+        similarPeek = null
+        current = next
+        changed()
+        return next
+    }
+
+    fun skip(): Track? = advance()
+
+    /** Drops a song that could not be loaded (e.g. undecodable) so it is never offered again this session. */
+    fun discard(trackId: Long) {
+        upNextIds.remove(trackId)
+        played += trackId
+        if (similarPeek?.id == trackId) similarPeek = null
+        changed()
+    }
+
+    /** [discard] for many songs at once (e.g. a whole unplugged USB stick), with one change notification. */
+    fun discardAll(trackIds: Set<Long>) {
+        if (trackIds.isEmpty()) return
+        upNextIds.removeAll(trackIds)
+        played += trackIds
+        if (similarPeek?.id in trackIds) similarPeek = null
+        changed()
+    }
+
+    fun playNext(track: Track) {
+        upNextIds.remove(track.id)
+        upNextIds.add(0, track.id)
+        similarPeek = null
+        changed()
+    }
+
+    /** Indices refer to [upNext]. */
+    fun move(from: Int, to: Int) {
+        val ids = upNext.map { it.id }.toMutableList()
+        if (from !in ids.indices || to !in ids.indices) return
+        ids.add(to, ids.removeAt(from))
+        upNextIds.clear()
+        upNextIds += ids
+        changed()
+    }
+
+    /** Index refers to [upNext]. */
+    fun remove(index: Int) {
+        val ids = upNext.map { it.id }.toMutableList()
+        if (index !in ids.indices) return
+        ids.removeAt(index)
+        upNextIds.clear()
+        upNextIds += ids
+        changed()
+    }
+
+    fun switchOrder(order: PlayOrder) {
+        this.order = order
+        similarPeek = null
+        val q = QueueBuilder.build(order, libraryProvider(), playlists(), random)
+        upNextIds.clear()
+        upNextIds += q.map { it.id }.filter { it !in played && it != current?.id }
+        changed()
+    }
+}

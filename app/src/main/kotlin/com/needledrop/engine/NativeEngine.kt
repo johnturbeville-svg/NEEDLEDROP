@@ -1,0 +1,78 @@
+package com.needledrop.engine
+
+import com.needledrop.domain.engine.Edges
+import com.needledrop.domain.engine.EngineApi
+import com.needledrop.domain.engine.EngineEvent
+import com.needledrop.domain.engine.FastAnalysis
+
+/**
+ * JNI facade over the C++ audio core (core/) and its Oboe output.
+ * File descriptors passed in are owned (and closed) by native code: pass ParcelFileDescriptor.detachFd().
+ */
+class NativeEngine : EngineApi {
+    private var handle: Long = nativeCreate()
+
+    fun start(): Boolean = nativeStart(handle)
+    fun stop() = nativeStop(handle)
+
+    fun release() {
+        if (handle != 0L) {
+            nativeDestroy(handle)
+            handle = 0L
+        }
+    }
+
+    override fun playNow(fd: Int, ext: String, gainDb: Double, edges: Edges, token: Long) =
+        nativePlayNow(handle, fd, ext, gainDb, edges.toArray(), token)
+
+    override fun setNext(fd: Int, ext: String, gainDb: Double, edges: Edges, token: Long) =
+        nativeSetNext(handle, fd, ext, gainDb, edges.toArray(), token)
+
+    override fun clearNext() = nativeClearNext(handle)
+    override fun skip() = nativeSkip(handle)
+    override fun pause() = nativePause(handle)
+    override fun resume() = nativeResume(handle)
+    override fun setMasterGain(linear: Float) = nativeSetMasterGain(handle, linear)
+    override fun positionSec(): Double = nativePositionSec(handle)
+    override fun nextTransitionAtSec(): Double = nativeNextTransitionAtSec(handle)
+
+    override fun pollEvents(): List<EngineEvent> {
+        val raw = nativePollEvents(handle)
+        return (raw.indices step 2).mapNotNull { EngineEvent.fromNative(raw[it].toInt(), raw[it + 1]) }
+    }
+
+    companion object {
+        init {
+            System.loadLibrary("needledrop")
+        }
+
+        val version: String get() = nativeVersion()
+
+        /** Fast analysis (loudness + edges). Takes ownership of [fd]. */
+        fun analyzeFast(fd: Int, ext: String): FastAnalysis? = nativeAnalyzeFast(fd, ext)?.let(FastAnalysis::fromArray)
+
+        fun computeGainDb(lufs: Double, target: Double): Double = nativeComputeGainDb(lufs, target)
+
+        fun volumeStepToGain(step: Int, totalSteps: Int, capStep: Int): Float =
+            nativeVolumeStepToGain(step, totalSteps, capStep)
+
+        @JvmStatic private external fun nativeVersion(): String
+        @JvmStatic private external fun nativeCreate(): Long
+        @JvmStatic private external fun nativeDestroy(h: Long)
+        @JvmStatic private external fun nativeStart(h: Long): Boolean
+        @JvmStatic private external fun nativeStop(h: Long)
+        @JvmStatic private external fun nativePlayNow(h: Long, fd: Int, ext: String, gainDb: Double, edges: DoubleArray, token: Long): Boolean
+        @JvmStatic private external fun nativeSetNext(h: Long, fd: Int, ext: String, gainDb: Double, edges: DoubleArray, token: Long): Boolean
+        @JvmStatic private external fun nativeClearNext(h: Long)
+        @JvmStatic private external fun nativeSkip(h: Long)
+        @JvmStatic private external fun nativePause(h: Long)
+        @JvmStatic private external fun nativeResume(h: Long)
+        @JvmStatic private external fun nativeSetMasterGain(h: Long, g: Float)
+        @JvmStatic private external fun nativePositionSec(h: Long): Double
+        @JvmStatic private external fun nativeNextTransitionAtSec(h: Long): Double
+        @JvmStatic private external fun nativePollEvents(h: Long): LongArray
+        @JvmStatic private external fun nativeAnalyzeFast(fd: Int, ext: String): DoubleArray?
+        @JvmStatic private external fun nativeComputeGainDb(lufs: Double, target: Double): Double
+        @JvmStatic private external fun nativeVolumeStepToGain(step: Int, total: Int, cap: Int): Float
+    }
+}
