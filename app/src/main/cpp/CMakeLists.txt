@@ -1,0 +1,6 @@
+cmake_minimum_required(VERSION 3.22)
+project(needledrop_native CXX C)
+set(ND_BUILD_TESTS OFF CACHE BOOL "" FORCE)
+add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/../../../../core ${CMAKE_BINARY_DIR}/nd_core)
+add_library(needledrop SHARED jni_bridge.cpp)
+target_link_libraries(needledrop PRIVATE nd_core log)
