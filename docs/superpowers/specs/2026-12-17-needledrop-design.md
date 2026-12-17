@@ -158,8 +158,9 @@ Title, artist, album art, waveform with progress, **key, BPM, current chord
 ### 7.7 Reliability at a party
 - Foreground media service with a notification + lock-screen controls.
 - Ask user to exempt Needledrop from battery optimization.
-- Keep playing through screen lock; handle Bluetooth disconnect (pause, resume
-  on reconnect).
+- Keep playing through screen lock; handle Bluetooth disconnect: pause, and
+  **stay paused on reconnect** (owner decision 2026-12-17: a speaker reconnecting
+  must never start music on its own; the user presses play).
 - **Output latency compensation:** a one-time "tap along" calibration per output
   device (stored per Bluetooth device) so displayed position and any timing
   match what the room hears.
