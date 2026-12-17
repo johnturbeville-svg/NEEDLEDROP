@@ -10,15 +10,32 @@ option(ND_SANITIZE "Build with address/undefined sanitizers" OFF)
 
 include(FetchContent)
 
+# Vendored third-party C code (see third_party/README.md); warnings not enforced.
+add_library(nd_third_party STATIC
+  ${CMAKE_CURRENT_SOURCE_DIR}/third_party/impl.c
+  ${CMAKE_CURRENT_SOURCE_DIR}/third_party/ebur128/ebur128.c
+  ${CMAKE_CURRENT_SOURCE_DIR}/third_party/speexdsp/resample.c)
+target_include_directories(nd_third_party
+  PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/third_party/ebur128
+         ${CMAKE_CURRENT_SOURCE_DIR}/third_party/speexdsp/include
+         ${CMAKE_CURRENT_SOURCE_DIR}/third_party/speexdsp/include/speex
+  PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/third_party/ebur128/queue)
+target_compile_definitions(nd_third_party
+  PUBLIC OUTSIDE_SPEEX RANDOM_PREFIX=nd_speex FLOATING_POINT EXPORT=)
+target_compile_options(nd_third_party PRIVATE -w)
+target_link_libraries(nd_third_party PUBLIC m)
+
 file(GLOB ND_CORE_SOURCES CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/src/*.cpp)
 add_library(nd_core STATIC ${ND_CORE_SOURCES})
 target_include_directories(nd_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include
                                    PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
 target_compile_options(nd_core PRIVATE -Wall -Wextra -Werror)
+target_link_libraries(nd_core PUBLIC nd_third_party)
 
 if(ND_SANITIZE)
   add_compile_options(-fsanitize=address,undefined -fno-omit-frame-pointer)
   add_link_options(-fsanitize=address,undefined)
+  target_compile_options(nd_third_party PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer)
   target_compile_options(nd_core PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer)
   target_link_options(nd_core PUBLIC -fsanitize=address,undefined)
 endif()
