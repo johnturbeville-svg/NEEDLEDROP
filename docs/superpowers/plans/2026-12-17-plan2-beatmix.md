@@ -25,7 +25,7 @@
 
 1. A song whose tempo changes partway (live drummer, intro at a different tempo) must fall back to fade, never beatmix. Test: `beatGrid.driftingTempoIsUnsteady` in Task 1, and `planner.unsteadyFallsBackToFade` in Task 5.
 2. Skip, or switching the next song, during a beatmix must cut cleanly with no stuck stretched voice and no silence. Test: `engine.skipDuringBeatmixStartsNextCleanly` in Task 6.
-3. Beat alignment must not drift over a full 32-beat mix, even when Rubber Band output timing jitters. Test: `engine.beatmixStaysAlignedWithin5ms` in Task 6.
+3. Beat alignment must not drift over a full 32-beat mix, even when Rubber Band output timing jitters. Test: `engine.beatmixStaysAlignedWithin20ms` in Task 6.
 4. Silence, noise or a spoken-word track must give "no key / no BPM", not garbage, and must not crash. Tests: `beatGrid.silenceHasNoTempo`, `key.noiseIsLowConfidence` and `chords.silenceIsNoChord` in Tasks 1–2; the UI shows "—".
 5. A DB upgrade from Plan 1 (v1 schema) must keep the library and fast analysis. Test: `LibraryMigrationTest.v1ToV2KeepsTracksAndAnalysis` in Task 4.
 
@@ -204,7 +204,7 @@
 - [ ] **Step 1: Write failing tests:**
   - `stretcher.keyLockKeepsPitch`: 440 Hz at ratio 1.05 → the output frequency (zero-crossing count) is within 1% of 440, and the duration scales by 1/1.05 within 1%.
   - `stretcher.startsOnTime`: the first output frame corresponds to source 0 (prime with `getPreferredStartPad`, discard `getStartDelay`): a click at source 0.5 s appears at output 0.5/ratio s ±3 ms.
-  - `engine.beatmixStaysAlignedWithin5ms`: out = 124 BPM clicks in the LEFT channel only, in = 126 BPM clicks in the RIGHT channel only, both with full grids. Render through the mix. Every right-channel click onset during the mix is within 5 ms of the nearest left onset.
+  - `engine.beatmixStaysAlignedWithin20ms`: out = 124 BPM clicks in the LEFT channel only, in = 126 BPM clicks in the RIGHT channel only, both with full grids. Render through the mix. Every right-channel click onset during the mix is within 20 ms of the nearest left onset (owner: allow 20 ms of wiggle room), and the mean absolute offset over the mix is ≤ 5 ms (catches steady drift).
   - `engine.bassSwapAtMidpoint`: incoming = 60 Hz sine + clicks. Its 60 Hz energy in the first half of the mix is < −30 dB relative to the second half. The outgoing's 60 Hz is cut after the midpoint.
   - `engine.tempoRampsBackAfterMix`: 32 beats after the mix end, the incoming plays at ratio 1.0 (its clicks are spaced 60/126 s ±2 ms).
   - `engine.skipDuringBeatmixStartsNextCleanly`: skip mid-mix → the outgoing and incoming both fade over 0.3 s, the queued next starts, no gap > 50 ms, and the stretched voice is garbage-collected (live voices return to 1).
