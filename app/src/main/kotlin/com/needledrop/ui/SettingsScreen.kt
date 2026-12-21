@@ -46,6 +46,8 @@ fun SettingsScreen(
     onBack: () -> Unit,
     speakerDelay: String = "",
     onCalibrate: () -> Unit = {},
+    beatmix: Boolean = true,
+    onBeatmix: (Boolean) -> Unit = {},
 ) {
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -59,6 +61,13 @@ fun SettingsScreen(
             }
             Switch(partyBoost, onPartyBoost)
         }
+        HorizontalDivider()
+        Text("Transitions")
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            FilterChip(beatmix, { onBeatmix(true) }, label = { Text("Smart (beatmix when possible)") })
+            FilterChip(!beatmix, { onBeatmix(false) }, label = { Text("Fades only") })
+        }
+        Text("Smart beatmixes steady-beat songs with close tempos and fades everything else.", style = MaterialTheme.typography.bodySmall)
         HorizontalDivider()
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {

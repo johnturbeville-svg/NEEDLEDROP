@@ -117,6 +117,8 @@ private fun App(vm: PartyViewModel) {
             onBack = { screen = Screen.Party },
             speakerDelay = PartyUiLogic.speakerDelayLabel(s.displayLatencyMs, s.latencyCalibrated, s.outputName),
             onCalibrate = { screen = Screen.Calibrate },
+            beatmix = s.beatmix,
+            onBeatmix = { vm.party.setBeatmix(it) },
         )
         return
     }
