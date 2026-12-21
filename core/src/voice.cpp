@@ -52,6 +52,10 @@ void Voice::enableStretch() {
   rb_ = std::make_unique<RB>(static_cast<size_t>(outRate_), 2,
                              RB::OptionProcessRealTime | RB::OptionEngineFaster | RB::OptionChannelsTogether, 1.0);
   rb_->setMaxProcessSize(kStretchChunk);
+  // Rubber Band (R2 real-time) grows its output buffers whenever the time ratio exceeds any earlier one.
+  // Visit the slowest speed we may ever ask for here, on the control thread, so the audio thread never allocates.
+  rb_->setTimeRatio(1.0 / kMinStretchSpeed);
+  rb_->setTimeRatio(1.0);
   for (auto& v : planIn_) v.assign(kStretchChunk, 0.0f);
   for (auto& v : planOut_) v.assign(kStretchChunk, 0.0f);
   tmp_.assign(kStretchChunk * 2, 0.0f);
@@ -69,6 +73,7 @@ void Voice::enableStretch() {
 
 void Voice::setSpeed(double speed) {
   if (!rb_ || !(speed > 0)) return;
+  speed = std::max(speed, kMinStretchSpeed);  // below this Rubber Band would allocate on the audio thread
   speed_ = speed;
   rb_->setTimeRatio(1.0 / speed);
 }

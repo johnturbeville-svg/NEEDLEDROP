@@ -12,9 +12,7 @@ namespace {
 constexpr double kSkipFadeSec = 1.5;
 constexpr double kPlayNowFadeSec = 0.3;
 constexpr int kMaxBlock = 1024;
-constexpr int kSteerBlock = 256;              // tempo/phase updates at least this often (frames)
-constexpr double kPhaseLockGain = 0.5;        // speed correction per second of beat error
-constexpr double kMaxPhaseCorrection = 0.005; // +-0.5 % of the tempo ratio
+constexpr int kSteerBlock = 256;              // tempo-ramp updates at least this often (frames)
 
 struct Command {
   enum Type { PlayNow, SetNext, ClearNext, Skip } type;
@@ -253,12 +251,9 @@ struct Engine::Impl {
   // Keeps the incoming song's beats on the outgoing song's beats; afterwards eases its tempo back to 1.0.
   void steerTempo() {
     if (!cur) return;
-    if (mixOut) {
-      const double expected = mixPlan.nextStartOffsetSec + (mixOut->positionSec() - mixPlan.startNextAtSec) * mixPlan.tempoRatio;
-      const double err = expected - cur->positionSec();
-      const double corr = std::clamp(err * kPhaseLockGain, -kMaxPhaseCorrection, kMaxPhaseCorrection);
-      cur->setSpeed(mixPlan.tempoRatio * mixOutSpeed * (1.0 + corr));
-    } else if (ramping) {
+    // During a mix the incoming speed stays as startMix set it. No phase lock: Rubber Band holds the ratio
+    // accurately, and re-setting it every block made the real output run fast (beats drifted up to ~20 ms).
+    if (!mixOut && ramping) {
       const double x = std::clamp((cur->positionSec() - rampStartSrc) / (rampEndSrc - rampStartSrc), 0.0, 1.0);
       cur->setSpeed(rampFrom + (1.0 - rampFrom) * x);
       if (x >= 1.0) ramping = false;

@@ -90,6 +90,13 @@ class PartyPlayerTest {
     }
 
     @Test
+    fun roundingNegativeFirstBeatDoesNotCrash() = runTest {
+        access.music[1] = MusicAnalysisEntity(1, failed = false, bpm = 124.0, firstBeatSec = -1e-17, steadiness = 0.9)
+        player.start(PlayOrder.ByDateAdded(false))
+        assertEquals(0.0, engine.loads.single().edges.firstBeatSec, 0.0)
+    }
+
+    @Test
     fun noFullAnalysisMeansNoGrid() = runTest {
         access.music[2] = MusicAnalysisEntity(2, failed = true)
         access.music[3] = MusicAnalysisEntity(3, failed = false, bpm = 0.0)  // analysed, no tempo found

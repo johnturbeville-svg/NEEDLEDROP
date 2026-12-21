@@ -2,6 +2,7 @@
 
 #include <chrono>
 #include <cmath>
+#include <string>
 #include <thread>
 #include <vector>
 
@@ -269,28 +270,69 @@ struct MixSetup {
 };
 }  // namespace
 
-TEST(EngineBeatmix, beatmixStaysAlignedWithin20ms) {
-  MixSetup m;
-  ASSERT_EQ(m.plan.kind, nd::TransitionKind::Beatmix);
-  nd::Engine e(kRate, false);
-  e.playNow(dec(onlyChannel(clickTrack(evenBeats(124, 0.1, 40), 40, kRate), 0)), 0, m.out, 1);
-  e.setNext(dec(onlyChannel(clickTrack(evenBeats(126, 0.2, 80), 80, kRate), 1)), 0, m.in, 2);
-  EXPECT_EQ(e.nextTransitionKind(), 2);
-  auto out = renderSec(e, m.mixEnd() + 1);
-  const auto left = peaks(out, 0, m.mixStart() - 0.05, m.mixEnd(), 0.01f);
-  const auto right = peaks(out, 1, m.mixStart() - 0.05, m.mixEnd(), 0.01f);
-  ASSERT_GE(right.size(), static_cast<size_t>(m.plan.mixBeats - 2));
-  double sumAbs = 0;
-  for (double r : right) {
+// Offsets (s) between each incoming click (channel `in`) and the nearest outgoing click (channel `out`),
+// over the overlap: incoming clicks heard from `from` until half a beat after the last outgoing click.
+std::vector<double> mixOffsets(const std::vector<float>& s, int out, int in, double from, double beatSec) {
+  const double to = static_cast<double>(s.size() / 2) / kRate;
+  const auto o = peaks(s, out, std::max(0.0, from - beatSec), to, 0.01f);
+  const auto i = peaks(s, in, from, to, 0.01f);
+  std::vector<double> r;
+  if (o.empty()) return r;
+  for (double t : i) {
+    if (t > o.back() + beatSec / 2) break;
     double best = 1e9;
-    for (double l : left) best = std::min(best, std::fabs(l - r));
-    EXPECT_LE(best, 0.020) << "incoming beat at " << r;
-    sumAbs += best;
+    for (double l : o) best = std::min(best, std::fabs(l - t));
+    r.push_back(best);
   }
-  EXPECT_LE(sumAbs / right.size(), 0.005);
-  bool started = false;
-  for (const auto& ev : drain(e)) started |= ev.type == nd::EngineEvent::TrackStarted && ev.token == 2;
-  EXPECT_TRUE(started);
+  return r;
+}
+
+void expectAligned(const std::vector<double>& offs, size_t minBeats, const std::string& what) {
+  ASSERT_GE(offs.size(), minBeats) << what;
+  double sum = 0;
+  for (size_t k = 0; k < offs.size(); ++k) {
+    EXPECT_LE(offs[k], 0.020) << what << " beat " << k;
+    sum += offs[k];
+  }
+  EXPECT_LE(sum / offs.size(), 0.005) << what;
+}
+
+TEST(EngineBeatmix, beatmixStaysAlignedWithin20ms) {
+  // across the planner's whole +-6% window, both directions
+  for (auto [outBpm, inBpm] : std::vector<std::pair<double, double>>{{124, 126}, {100, 105.5}, {90, 95}, {100, 94.5}}) {
+    const auto out = timing(cold(40), outBpm, 0.1), in = timing(cold(80), inBpm, 0.2);
+    const auto plan = nd::planTransition(out, in, true);
+    const std::string what = std::to_string(outBpm) + "->" + std::to_string(inBpm);
+    ASSERT_EQ(plan.kind, nd::TransitionKind::Beatmix) << what;
+    nd::Engine e(kRate, false);
+    e.playNow(dec(onlyChannel(clickTrack(evenBeats(outBpm, 0.1, 40), 40, kRate), 0)), 0, out, 1);
+    e.setNext(dec(onlyChannel(clickTrack(evenBeats(inBpm, 0.2, 80), 80, kRate), 1)), 0, in, 2);
+    EXPECT_EQ(e.nextTransitionKind(), 2) << what;
+    const auto s = renderSec(e, 41);
+    expectAligned(mixOffsets(s, 0, 1, plan.startNextAtSec - 0.05, 60.0 / outBpm), plan.mixBeats - 4, what);
+    bool started = false;
+    for (const auto& ev : drain(e)) started |= ev.type == nd::EngineEvent::TrackStarted && ev.token == 2;
+    EXPECT_TRUE(started) << what;
+  }
+}
+
+// The song that came in stretched is the next mix's outgoing song: its beats must still be where we think.
+TEST(EngineBeatmix, secondMixInAChainStaysAligned) {
+  const auto a = timing(cold(40), 100, 0.1), b = timing(cold(70), 105.5, 0.2), c = timing(cold(60), 100, 0.15);
+  nd::Engine e(kRate, false);
+  e.playNow(dec(onlyChannel(clickTrack(evenBeats(100, 0.1, 40), 40, kRate), 0)), 0, a, 1);
+  e.setNext(dec(onlyChannel(clickTrack(evenBeats(105.5, 0.2, 70), 70, kRate), 1)), 0, b, 2);
+  auto first = renderSec(e, 41);
+  bool bStarted = false;
+  for (const auto& ev : drain(e)) bStarted |= ev.type == nd::EngineEvent::TrackStarted && ev.token == 2;
+  ASSERT_TRUE(bStarted);
+  e.setNext(dec(onlyChannel(clickTrack(evenBeats(100, 0.15, 60), 60, kRate), 0)), 0, c, 3);
+  ASSERT_EQ(e.nextTransitionKind(), 2);
+  const double toNext = e.nextTransitionAtSec() - e.positionSec();
+  ASSERT_GT(toNext, 0);
+  const auto s = renderSec(e, toNext * 1.1 + 25);
+  const auto plan = nd::planTransition(b, c, true);
+  expectAligned(mixOffsets(s, 1, 0, 0.0, 60.0 / 105.5), plan.mixBeats - 4, "second mix");
 }
 
 TEST(EngineBeatmix, bassSwapAtMidpoint) {

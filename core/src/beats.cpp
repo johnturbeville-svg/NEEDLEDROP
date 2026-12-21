@@ -12,6 +12,9 @@ namespace {
 constexpr int kStep = 512;
 constexpr int kFrame = 1024;
 constexpr size_t kMinBeats = 16;
+// Below this an unsteady result is noise or speech, not a beat. Steady results always keep their tempo:
+// steadiness already proves a beat, and a weak-onset song that can beatmix must not lose it.
+constexpr double kMinBeatStrength = 0.4;
 constexpr double kMaxResidualMs = 50.0;  // residual RMS at which steadiness reaches 0
 }  // namespace
 
@@ -47,6 +50,24 @@ BeatGrid analyzeBeats(const float* mono, size_t frames, int rate) {
   tt.calculateBeats(df, periods, beats);
   if (beats.size() < kMinBeats) return none;
 
+  // Beat strength: how well the onset curve repeats one tracked beat period later (local autocorrelation,
+  // following the tracker's period so a drifting live drummer still counts). Noise ~0.04, speech ~0.25,
+  // clicks 0.77-0.99.
+  double strength = 0;
+  {
+    double mean = 0;
+    for (double v : df) mean += v;
+    mean /= static_cast<double>(df.size());
+    double num = 0, den = 0;
+    for (size_t t = 0; t < df.size(); ++t) {
+      const auto p = static_cast<size_t>(std::lround(periods[t]));
+      const double a = df[t] - mean;
+      den += a * a;
+      if (p > 0 && t + p < df.size()) num += a * (df[t + p] - mean);
+    }
+    strength = den > 0 ? num / den : 0;
+  }
+
   // Least-squares fit: time = c + s * index.
   const double toSec = static_cast<double>(kStep) / rate;
   const double n = static_cast<double>(beats.size());
@@ -67,8 +88,9 @@ BeatGrid analyzeBeats(const float* mono, size_t frames, int rate) {
 
   BeatGrid g;
   g.bpm = 60.0 / s;
-  g.firstBeatSec = c - std::floor(c / s) * s;
+  g.firstBeatSec = std::max(0.0, c - std::floor(c / s) * s);  // rounding can give -1e-17
   g.steadiness = std::clamp(1.0 - rmsMs / kMaxResidualMs, 0.0, 1.0);
+  if (g.steadiness < kMinSteadiness && strength < kMinBeatStrength) return none;
   return g;
 }
 

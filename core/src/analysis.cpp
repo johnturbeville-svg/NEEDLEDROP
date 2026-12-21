@@ -132,24 +132,42 @@ std::optional<TrackAnalysis> analyzeFast(Decoder& d) {
 std::optional<FullAnalysis> analyzeFull(Decoder& d) {
   const int rate = d.sampleRate();
   if (rate <= 0) return std::nullopt;
+  // Samples are kept only up to the analysis limit; the waveform is built from small block peaks, so a
+  // three-hour DJ set costs about a megabyte instead of gigabytes.
+  constexpr int64_t kPeakBlock = 256;
+  const auto maxKeep = static_cast<int64_t>(kMaxFullAnalysisSec * rate);
+  const int64_t known = d.totalFrames();
+  bool keep = !(known > maxKeep);
   std::vector<float> mono;
-  if (d.totalFrames() > 0) mono.reserve(static_cast<size_t>(d.totalFrames()));
+  if (keep && known > 0) mono.reserve(static_cast<size_t>(known));
+  std::vector<float> peaks;
+  float blockPeak = 0;
+  int64_t total = 0;
   std::vector<float> buf(8192 * 2);
   for (;;) {
     const int64_t n = d.read(buf.data(), 8192);
     if (n < 0) return std::nullopt;
     if (n == 0) break;
-    for (int64_t i = 0; i < n; ++i) mono.push_back(0.5f * (buf[2 * i] + buf[2 * i + 1]));
+    for (int64_t i = 0; i < n; ++i, ++total) {
+      const float m = 0.5f * (buf[2 * i] + buf[2 * i + 1]);
+      blockPeak = std::max(blockPeak, std::min(1.0f, std::fabs(m)));
+      if (total % kPeakBlock == kPeakBlock - 1) { peaks.push_back(blockPeak); blockPeak = 0; }
+      if (keep) {
+        if (total >= maxKeep) { keep = false; std::vector<float>().swap(mono); }
+        else mono.push_back(m);
+      }
+    }
   }
-  if (mono.empty()) return std::nullopt;
+  if (total == 0) return std::nullopt;
+  if (total % kPeakBlock != 0) peaks.push_back(blockPeak);
 
   FullAnalysis r;
   r.waveform.assign(kWaveformPoints, 0.0f);
-  for (size_t i = 0; i < mono.size(); ++i) {
-    float& w = r.waveform[i * kWaveformPoints / mono.size()];
-    w = std::max(w, std::min(1.0f, std::fabs(mono[i])));
+  for (size_t i = 0; i < peaks.size(); ++i) {
+    float& w = r.waveform[i * kWaveformPoints / peaks.size()];
+    w = std::max(w, peaks[i]);
   }
-  if (static_cast<double>(mono.size()) / rate > kMaxFullAnalysisSec) return r;
+  if (!keep) return r;  // longer than kMaxFullAnalysisSec: waveform only
   r.grid = analyzeBeats(mono.data(), mono.size(), rate);
   r.key = analyzeKey(mono.data(), mono.size(), rate);
   r.chords = analyzeChords(mono.data(), mono.size(), rate, r.grid);

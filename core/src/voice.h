@@ -16,6 +16,9 @@ namespace RubberBand { class RubberBandStretcher; }
 
 namespace nd {
 
+// Slowest playback speed a stretched voice supports without allocating (beatmix needs >= ~0.94).
+constexpr double kMinStretchSpeed = 0.8;
+
 class Voice {
  public:
   Voice(std::unique_ptr<Decoder> d, int outRate, double gainDb, const EdgeAnalysis& edges, int64_t token,

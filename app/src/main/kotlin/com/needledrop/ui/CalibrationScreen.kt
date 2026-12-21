@@ -17,6 +17,8 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -52,6 +54,13 @@ fun CalibrationScreen(
     var secondsLeft by remember { mutableIntStateOf(LatencyCalibrator.DURATION_SEC) }
     val taps = remember { mutableListOf<Long>() }
     var tapCount by remember { mutableIntStateOf(0) }
+
+    // Leaving the screen any way at all (back, activity destroyed while the party service lives on) must
+    // stop the clicks, or the speaker keeps ticking.
+    val clicking = state == CalState.Tapping || state == CalState.Working
+    val stillClicking by rememberUpdatedState(clicking)
+    val cancel by rememberUpdatedState(onCancel)
+    DisposableEffect(Unit) { onDispose { if (stillClicking) cancel() } }
 
     LaunchedEffect(state) {
         if (state == CalState.Tapping) {

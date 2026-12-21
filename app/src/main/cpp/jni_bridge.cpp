@@ -2,7 +2,9 @@
 #include <jni.h>
 #include <unistd.h>
 
+#include <exception>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -153,7 +155,12 @@ JNIEXPORT jdoubleArray JNICALL FN(nativeAnalyzeFast)(JNIEnv* env, jclass, jint f
 JNIEXPORT jdoubleArray JNICALL FN(nativeAnalyzeFull)(JNIEnv* env, jclass, jint fd, jstring ext) {
   auto d = openOwned(fd, str(env, ext));
   if (!d) return nullptr;
-  auto a = nd::analyzeFull(*d);
+  std::optional<nd::FullAnalysis> a;
+  try {
+    a = nd::analyzeFull(*d);
+  } catch (const std::exception&) {  // e.g. bad_alloc on a huge file: mark it failed, don't kill the app
+    return nullptr;
+  }
   if (!a) return nullptr;
   // Layout documented in domain FullAnalysis.fromArray.
   std::vector<double> v = {a->grid.bpm,  a->grid.firstBeatSec,  a->grid.steadiness,
