@@ -31,6 +31,14 @@ class EngineTypesTest {
     }
 
     @Test
+    fun edgesCarryDownbeat() {
+        val a = Edges(200.0, 1.5, 195.0, 180.0, coldEnding = false, bpm = 124.0, hasGrid = true, downbeatPhase = 2).toArray()
+        assertEquals(10, a.size)
+        assertEquals(2.0, a[9], 0.0)
+        assertEquals(-1.0, Edges(200.0, 1.5, 195.0, 180.0, coldEnding = false).toArray()[9], 0.0)
+    }
+
+    @Test
     fun fastAnalysisFromNativeArray() {
         val a = FastAnalysis.fromArray(doubleArrayOf(-9.5, -0.3, 200.0, 1.5, 195.0, 180.0, 0.0))
         assertEquals(-9.5, a.integratedLufs)
@@ -41,11 +49,13 @@ class EngineTypesTest {
     @Test
     fun fullAnalysisRoundTrip() {
         val wave = DoubleArray(400) { it / 400.0 }
-        val a = doubleArrayOf(124.0, 0.25, 0.9, 9.0, 1.0, 0.8, 2.0, 0.0, 9.0, 1.0, 2.0, 5.0, 0.0) + wave
+        val a = doubleArrayOf(124.0, 0.25, 0.9, 2.0, 0.4, 9.0, 1.0, 0.8, 2.0, 0.0, 9.0, 1.0, 2.0, 5.0, 0.0) + wave
         val f = FullAnalysis.fromArray(a)!!
         assertEquals(124.0, f.bpm, 0.0)
         assertEquals(0.25, f.firstBeatSec, 0.0)
         assertEquals(0.9, f.steadiness, 0.0)
+        assertEquals(2, f.downbeatPhase)
+        assertEquals(0.4, f.downbeatConfidence, 0.0)
         assertEquals(9, f.keyTonic)
         assertEquals(true, f.keyMinor)
         assertEquals(listOf(Chord(0.0, 9, true), Chord(2.0, 5, false)), f.chords)
@@ -55,7 +65,7 @@ class EngineTypesTest {
 
     @Test
     fun truncatedFullAnalysisIsNull() {
-        val a = doubleArrayOf(124.0, 0.25, 0.9, 9.0, 1.0, 0.8, 2.0, 0.0, 9.0, 1.0)
+        val a = doubleArrayOf(124.0, 0.25, 0.9, -1.0, 0.0, 9.0, 1.0, 0.8, 2.0, 0.0, 9.0, 1.0)
         assertNull(FullAnalysis.fromArray(a))
         assertNull(FullAnalysis.fromArray(DoubleArray(3)))
     }

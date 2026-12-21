@@ -47,7 +47,7 @@ class LibraryRepositoryTest {
     private var now = 1_000_000L
     private val analysis = FastAnalysis(-9.0, -0.5, Edges(200.0, 0.5, 195.0, 185.0, coldEnding = false))
     private var analyzerCalls = 0
-    private var full: FullAnalysis? = FullAnalysis(124.0, 0.25, 0.9, 9, true,
+    private var full: FullAnalysis? = FullAnalysis(124.0, 0.25, 0.9, 1, 0.8, 9, true,
         listOf(Chord(0.0, 9, true), Chord(2.5, 5, false)), FloatArray(400) { it / 400f })
     private lateinit var repo: LibraryRepository
 
@@ -336,7 +336,7 @@ class LibraryRepositoryTest {
     fun noTempoOrKeyFoundStaysNull() = runTest {
         val id = oneTrack()
         repo.analyzeNow(id)
-        full = FullAnalysis(0.0, 0.0, 0.0, -1, false, emptyList(), FloatArray(400))
+        full = FullAnalysis(0.0, 0.0, 0.0, -1, 0.0, -1, false, emptyList(), FloatArray(400))
         repo.analyzeFullNow(id)
         repo.tracks().first().single().let { assertNull(it.bpm); assertNull(it.keyTonic) }
     }
