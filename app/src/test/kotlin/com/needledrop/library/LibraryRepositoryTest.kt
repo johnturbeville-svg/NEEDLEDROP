@@ -342,6 +342,25 @@ class LibraryRepositoryTest {
     }
 
     @Test
+    fun downbeatTopUpRunsOnceForTempoSongs() = runTest {
+        repo.addSource(SRC, SourceKind.FOLDER, "Music")
+        add("a.mp3", "fp-a"); add("b.mp3", "fp-b"); add("c.mp3", "fp-c")
+        repo.rescan()
+        val (a, b, c) = repo.tracks().first().map { it.id }.sorted()
+        listOf(a, b, c).forEach { repo.analyzeNow(it) }
+        val dao = db.dao()
+        dao.upsertMusic(MusicAnalysisEntity(a, failed = false, bpm = 124.0))  // v2 row: tempo, no downbeat yet
+        dao.upsertMusic(MusicAnalysisEntity(b, failed = false, bpm = 0.0))    // v2 row: no tempo, nothing to find
+        dao.upsertMusic(MusicAnalysisEntity(c, failed = true))
+        assertEquals(listOf(a), repo.pendingFullAnalysis(10))
+        assertEquals(2 to 3, repo.fullAnalysisProgress().first())
+        repo.analyzeFullNow(a)
+        assertTrue(repo.pendingFullAnalysis(10).isEmpty())
+        assertEquals(3 to 3, repo.fullAnalysisProgress().first())
+        assertEquals(1, repo.musicFor(a)!!.downbeatPhase)
+    }
+
+    @Test
     fun fullPassSkipsUnmounted() = runTest {
         val id = oneTrack()
         repo.analyzeNow(id)

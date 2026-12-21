@@ -71,6 +71,9 @@ data class MusicAnalysisEntity(
     val keyMinor: Boolean = false,
     val chords: String = "",
     val waveform: ByteArray = ByteArray(0),
+    /** Grid beat index (mod 4) of the bar's "one", -1 = not confident. NULL = not analysed yet (row from before v3). */
+    val downbeatPhase: Int? = null,
+    val downbeatConfidence: Double? = null,
 ) {
     fun chordList(): List<Chord> = if (chords.isEmpty()) emptyList() else chords.split(';').map {
         val (t, r, m) = it.split(':')
@@ -83,6 +86,7 @@ data class MusicAnalysisEntity(
         fun from(trackId: Long, f: FullAnalysis) = MusicAnalysisEntity(
             trackId, failed = false, bpm = f.bpm, firstBeatSec = f.firstBeatSec, steadiness = f.steadiness,
             keyTonic = f.keyTonic, keyMinor = f.keyMinor,
+            downbeatPhase = f.downbeatPhase, downbeatConfidence = f.downbeatConfidence,
             chords = f.chords.joinToString(";") { "${it.startSec}:${it.root}:${if (it.minor) 1 else 0}" },
             waveform = ByteArray(f.waveform.size) { (f.waveform[it].coerceIn(0f, 1f) * 255f + 0.5f).toInt().toByte() },
         )
@@ -149,11 +153,13 @@ interface LibraryDao {
     @Query("SELECT * FROM music_analysis WHERE trackId = :id") suspend fun music(id: Long): MusicAnalysisEntity?
     @Query(
         "SELECT t.id FROM tracks t JOIN sources s ON s.id = t.sourceId JOIN analysis a ON a.trackId = t.id " +
-            "WHERE t.present = 1 AND s.mounted = 1 AND a.failed = 0 AND t.id NOT IN (SELECT trackId FROM music_analysis) " +
-            "ORDER BY t.id LIMIT :limit",
+            "LEFT JOIN music_analysis m ON m.trackId = t.id " +
+            "WHERE t.present = 1 AND s.mounted = 1 AND a.failed = 0 AND (m.trackId IS NULL OR $NEEDS_DOWNBEAT) " +
+            "ORDER BY (m.trackId IS NOT NULL), t.id LIMIT :limit",
     )
     suspend fun pendingFullAnalysis(limit: Int): List<Long>
-    @Query("SELECT COUNT(*) FROM music_analysis WHERE trackId IN (SELECT id FROM tracks)") fun fullAnalyzedCount(): Flow<Int>
+    @Query("SELECT COUNT(*) FROM music_analysis m WHERE m.trackId IN (SELECT id FROM tracks) AND NOT $NEEDS_DOWNBEAT")
+    fun fullAnalyzedCount(): Flow<Int>
 
     @Insert(onConflict = OnConflictStrategy.ABORT) suspend fun insertPlaylist(p: PlaylistEntity): Long
     @Query("SELECT * FROM playlists WHERE m3uUri = :uri") suspend fun playlistByM3u(uri: String): PlaylistEntity?
@@ -166,11 +172,22 @@ interface LibraryDao {
 
 @Database(
     entities = [SourceEntity::class, TrackEntity::class, AnalysisEntity::class, MusicAnalysisEntity::class, PlaylistEntity::class, PlaylistTrackEntity::class],
-    version = 2,
+    version = 3,
     exportSchema = true,
 )
 abstract class LibraryDb : RoomDatabase() {
     abstract fun dao(): LibraryDao
+}
+
+/** A music row from before v3 for a song with a tempo: re-run the full pass to find its downbeat (alias m). */
+const val NEEDS_DOWNBEAT = "(m.failed = 0 AND m.bpm > 0 AND m.downbeatPhase IS NULL)"
+
+/** v2 (Beatmix v0.2.0) -> v3: downbeat columns. Existing rows stay; NULL queues songs with a tempo for a top-up. */
+val MIGRATION_2_3 = object : Migration(2, 3) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL("ALTER TABLE `music_analysis` ADD COLUMN `downbeatPhase` INTEGER")
+        db.execSQL("ALTER TABLE `music_analysis` ADD COLUMN `downbeatConfidence` REAL")
+    }
 }
 
 /** v1 (Party Mode v0.1.0) -> v2: adds the second-pass music analysis table. */
