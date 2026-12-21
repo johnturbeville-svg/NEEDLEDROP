@@ -4,6 +4,7 @@ import com.needledrop.domain.engine.Edges
 import com.needledrop.domain.engine.EngineApi
 import com.needledrop.domain.engine.EngineEvent
 import com.needledrop.domain.engine.FastAnalysis
+import com.needledrop.domain.engine.FullAnalysis
 
 /**
  * JNI facade over the C++ audio core (core/) and its Oboe output.
@@ -51,6 +52,9 @@ class NativeEngine : EngineApi {
         /** Fast analysis (loudness + edges). Takes ownership of [fd]. */
         fun analyzeFast(fd: Int, ext: String): FastAnalysis? = nativeAnalyzeFast(fd, ext)?.let(FastAnalysis::fromArray)
 
+        /** Closes [fd]. Null if the file can't be decoded. */
+        fun analyzeFull(fd: Int, ext: String): FullAnalysis? = nativeAnalyzeFull(fd, ext)?.let(FullAnalysis::fromArray)
+
         fun computeGainDb(lufs: Double, target: Double): Double = nativeComputeGainDb(lufs, target)
 
         fun volumeStepToGain(step: Int, totalSteps: Int, capStep: Int): Float =
@@ -72,6 +76,7 @@ class NativeEngine : EngineApi {
         @JvmStatic private external fun nativeNextTransitionAtSec(h: Long): Double
         @JvmStatic private external fun nativePollEvents(h: Long): LongArray
         @JvmStatic private external fun nativeAnalyzeFast(fd: Int, ext: String): DoubleArray?
+        @JvmStatic private external fun nativeAnalyzeFull(fd: Int, ext: String): DoubleArray?
         @JvmStatic private external fun nativeComputeGainDb(lufs: Double, target: Double): Double
         @JvmStatic private external fun nativeVolumeStepToGain(step: Int, total: Int, cap: Int): Float
     }

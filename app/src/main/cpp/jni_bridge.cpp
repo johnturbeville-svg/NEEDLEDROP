@@ -121,6 +121,26 @@ JNIEXPORT jdoubleArray JNICALL FN(nativeAnalyzeFast)(JNIEnv* env, jclass, jint f
   return out;
 }
 
+JNIEXPORT jdoubleArray JNICALL FN(nativeAnalyzeFull)(JNIEnv* env, jclass, jint fd, jstring ext) {
+  auto d = openOwned(fd, str(env, ext));
+  if (!d) return nullptr;
+  auto a = nd::analyzeFull(*d);
+  if (!a) return nullptr;
+  // Layout documented in domain FullAnalysis.fromArray.
+  std::vector<double> v = {a->grid.bpm,  a->grid.firstBeatSec,  a->grid.steadiness,
+                           static_cast<double>(a->key.tonic), a->key.minor ? 1.0 : 0.0, a->key.confidence,
+                           static_cast<double>(a->chords.size())};
+  for (const auto& c : a->chords) {
+    v.push_back(c.startSec);
+    v.push_back(c.root);
+    v.push_back(c.minor ? 1.0 : 0.0);
+  }
+  for (float w : a->waveform) v.push_back(w);
+  jdoubleArray out = env->NewDoubleArray(static_cast<jsize>(v.size()));
+  env->SetDoubleArrayRegion(out, 0, static_cast<jsize>(v.size()), v.data());
+  return out;
+}
+
 JNIEXPORT jdouble JNICALL FN(nativeComputeGainDb)(JNIEnv*, jclass, jdouble lufs, jdouble target) {
   nd::LoudnessResult l;
   l.integratedLufs = lufs;

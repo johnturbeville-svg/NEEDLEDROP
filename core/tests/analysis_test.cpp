@@ -68,3 +68,35 @@ TEST(Analysis, ZeroFramesReturnsNullopt) {
   VectorDecoder d({}, kRate);
   EXPECT_FALSE(nd::analyzeFast(d).has_value());
 }
+
+namespace {
+std::string fixturePath(const char* name) { return std::string(ND_FIXTURES_DIR) + "/" + name; }
+}  // namespace
+
+TEST(FullAnalysis, fullOnFixtureFiles) {
+  for (const char* f : {"sine440.wav", "sine440.flac", "sine440.mp3", "sine440.ogg"}) {
+    auto d = nd::openDecoderFile(fixturePath(f));
+    ASSERT_TRUE(d) << f;
+    auto r = nd::analyzeFull(*d);
+    ASSERT_TRUE(r.has_value()) << f;
+    EXPECT_EQ(r->waveform.size(), 400u) << f;
+    EXPECT_EQ(r->grid.bpm, 0) << f;  // a sine has no beat
+    EXPECT_NEAR(*std::max_element(r->waveform.begin(), r->waveform.end()), 0.5f, 0.05f) << f;
+  }
+}
+
+TEST(FullAnalysis, fullDownmixesAndHandlesShortRead) {
+  VectorDecoder d(sine(440, -12, 10, kRate), kRate, kRate * 3);
+  EXPECT_FALSE(nd::analyzeFull(d).has_value());
+}
+
+TEST(FullAnalysis, over20MinutesOnlyGetsWaveform) {
+  constexpr int low = 4000;
+  VectorDecoder d(sine(440, -12, 21 * 60, low), low);
+  auto r = nd::analyzeFull(d);
+  ASSERT_TRUE(r.has_value());
+  EXPECT_EQ(r->waveform.size(), 400u);
+  EXPECT_EQ(r->grid.bpm, 0);
+  EXPECT_EQ(r->key.tonic, -1);
+  EXPECT_TRUE(r->chords.empty());
+}

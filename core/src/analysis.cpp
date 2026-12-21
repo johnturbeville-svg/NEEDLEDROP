@@ -129,4 +129,31 @@ std::optional<TrackAnalysis> analyzeFast(Decoder& d) {
   return r;
 }
 
+std::optional<FullAnalysis> analyzeFull(Decoder& d) {
+  const int rate = d.sampleRate();
+  if (rate <= 0) return std::nullopt;
+  std::vector<float> mono;
+  if (d.totalFrames() > 0) mono.reserve(static_cast<size_t>(d.totalFrames()));
+  std::vector<float> buf(8192 * 2);
+  for (;;) {
+    const int64_t n = d.read(buf.data(), 8192);
+    if (n < 0) return std::nullopt;
+    if (n == 0) break;
+    for (int64_t i = 0; i < n; ++i) mono.push_back(0.5f * (buf[2 * i] + buf[2 * i + 1]));
+  }
+  if (mono.empty()) return std::nullopt;
+
+  FullAnalysis r;
+  r.waveform.assign(kWaveformPoints, 0.0f);
+  for (size_t i = 0; i < mono.size(); ++i) {
+    float& w = r.waveform[i * kWaveformPoints / mono.size()];
+    w = std::max(w, std::min(1.0f, std::fabs(mono[i])));
+  }
+  if (static_cast<double>(mono.size()) / rate > kMaxFullAnalysisSec) return r;
+  r.grid = analyzeBeats(mono.data(), mono.size(), rate);
+  r.key = analyzeKey(mono.data(), mono.size(), rate);
+  r.chords = analyzeChords(mono.data(), mono.size(), rate, r.grid);
+  return r;
+}
+
 }  // namespace nd

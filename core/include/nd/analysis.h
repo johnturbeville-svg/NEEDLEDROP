@@ -2,7 +2,9 @@
 #include <optional>
 #include <vector>
 
+#include "nd/beats.h"
 #include "nd/decoder.h"
+#include "nd/tonal.h"
 
 namespace nd {
 
@@ -28,6 +30,17 @@ struct TrackAnalysis {
 
 // Single pass over the decoder (from its current position). nullopt on decode error or no audio frames.
 std::optional<TrackAnalysis> analyzeFast(Decoder& decoder);
+
+// Second, slower pass: beat grid, key, approximate chords and a 400-point waveform overview.
+constexpr int kWaveformPoints = 400;
+constexpr double kMaxFullAnalysisSec = 20 * 60;  // longer files (DJ sets, audiobooks) get only the waveform
+struct FullAnalysis {
+  BeatGrid grid;
+  KeyResult key;
+  std::vector<ChordSegment> chords;
+  std::vector<float> waveform;  // peak |sample| per 1/400 of the track, 0..1
+};
+std::optional<FullAnalysis> analyzeFull(Decoder& decoder);
 
 // Exposed for testing: edge analysis from a 100 ms RMS envelope in dBFS.
 EdgeAnalysis analyzeEdgesFromEnvelope(const std::vector<double>& envelopeDb, double windowSec, double durationSec);

@@ -30,6 +30,33 @@ data class FastAnalysis(val integratedLufs: Double, val truePeakDbtp: Double, va
     }
 }
 
+data class Chord(val startSec: Double, val root: Int, val minor: Boolean)  // root -1 = no chord
+
+/** Second-pass analysis (beats, key, approximate chords, waveform overview). keyTonic -1 = no key; bpm 0 = no tempo. */
+class FullAnalysis(
+    val bpm: Double,
+    val firstBeatSec: Double,
+    val steadiness: Double,
+    val keyTonic: Int,
+    val keyMinor: Boolean,
+    val chords: List<Chord>,
+    val waveform: FloatArray,
+) {
+    companion object {
+        const val WAVEFORM_POINTS = 400
+
+        /** Layout: bpm, firstBeat, steadiness, tonic, minor, keyConfidence, nChords, (start, root, minor) x n, 400 waveform values. */
+        fun fromArray(a: DoubleArray): FullAnalysis? {
+            if (a.size < 7) return null
+            val n = a[6].toInt()
+            if (n < 0 || a.size != 7 + 3 * n + WAVEFORM_POINTS) return null
+            val chords = List(n) { i -> Chord(a[7 + 3 * i], a[8 + 3 * i].toInt(), a[9 + 3 * i] != 0.0) }
+            val wave = FloatArray(WAVEFORM_POINTS) { a[7 + 3 * n + it].toFloat() }
+            return FullAnalysis(a[0], a[1], a[2], a[3].toInt(), a[4] != 0.0, chords, wave)
+        }
+    }
+}
+
 sealed interface EngineEvent {
     val token: Long
 
