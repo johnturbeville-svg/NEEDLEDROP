@@ -32,6 +32,9 @@ target_include_directories(nd_third_party
   PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/third_party/qm-dsp
   PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/third_party/qm-dsp/ext/kissfft)
 target_compile_definitions(nd_third_party PRIVATE kiss_fft_scalar=double)
+# Rubber Band (key-locked time-stretch), single-file build
+target_sources(nd_third_party PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/third_party/rubberband/single/RubberBandSingle.cpp)
+target_include_directories(nd_third_party PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/third_party/rubberband)
 target_compile_options(nd_third_party PRIVATE -w)
 target_link_libraries(nd_third_party PUBLIC m)
 
@@ -60,6 +63,7 @@ if(ND_BUILD_TESTS)
   enable_testing()
   file(GLOB ND_TEST_SOURCES CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/tests/*.cpp)
   add_executable(nd_core_tests ${ND_TEST_SOURCES})
+  target_include_directories(nd_core_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)  # white-box tests of Voice
   target_include_directories(nd_core_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/tests ${CMAKE_CURRENT_SOURCE_DIR}/src)
   target_link_libraries(nd_core_tests PRIVATE nd_core GTest::gtest_main)
   target_compile_definitions(nd_core_tests PRIVATE ND_FIXTURES_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures")

@@ -212,3 +212,139 @@ TEST(EngineTest, fadingVoiceIsNotMixedTwiceWhenTrackEndsMidBlock) {
   for (size_t i = 1; i < out.size() / 2; ++i)
     ASSERT_LE(std::fabs(out[2 * i]), std::fabs(out[2 * (i - 1)]) + 1e-4f) << "fade jumped up at frame " << i;
 }
+
+// ---------------- Beatmix ----------------
+namespace {
+std::vector<float> onlyChannel(std::vector<float> s, int keep) {
+  for (size_t i = 0; i < s.size(); ++i)
+    if (static_cast<int>(i % 2) != keep) s[i] = 0.0f;
+  return s;
+}
+nd::TrackTiming timing(nd::EdgeAnalysis e, double bpm, double first) {
+  nd::TrackTiming t;
+  t.edges = e;
+  t.grid = nd::BeatGrid{bpm, first, 1.0};
+  t.hasGrid = true;
+  return t;
+}
+// Onset times (s) in one channel: first sample above thr after >= 100 ms below it.
+std::vector<double> onsets(const std::vector<float>& s, int ch, double from, double to, float thr = 0.01f) {
+  std::vector<double> r;
+  size_t quiet = 0;
+  for (size_t i = static_cast<size_t>(from * kRate); i < static_cast<size_t>(to * kRate) && i < s.size() / 2; ++i) {
+    if (std::fabs(s[2 * i + ch]) > thr) {
+      if (quiet >= static_cast<size_t>(0.1 * kRate)) r.push_back(static_cast<double>(i) / kRate);
+      quiet = 0;
+    } else {
+      ++quiet;
+    }
+  }
+  return r;
+}
+// Time of each click's peak: unlike a fixed-threshold onset, it doesn't move with gain.
+std::vector<double> peaks(const std::vector<float>& s, int ch, double from, double to, float thr) {
+  auto r = onsets(s, ch, from, to, thr);
+  for (double& t : r) {
+    size_t best = static_cast<size_t>(t * kRate);
+    for (size_t i = best; i < best + static_cast<size_t>(0.03 * kRate) && i < s.size() / 2; ++i)
+      if (std::fabs(s[2 * i + ch]) > std::fabs(s[2 * best + ch])) best = i;
+    t = static_cast<double>(best) / kRate;
+  }
+  return r;
+}
+double rmsCh(const std::vector<float>& s, int ch, double from, double to) {
+  double sum = 0;
+  size_t n = 0;
+  for (size_t i = static_cast<size_t>(from * kRate); i < static_cast<size_t>(to * kRate) && i < s.size() / 2; ++i, ++n)
+    sum += s[2 * i + ch] * s[2 * i + ch];
+  return std::sqrt(sum / std::max<size_t>(1, n));
+}
+
+struct MixSetup {
+  nd::TrackTiming out = timing(cold(40), 124, 0.1);
+  nd::TrackTiming in = timing(cold(80), 126, 0.2);
+  nd::TransitionPlan plan = nd::planTransition(out, in, true);
+  double mixStart() const { return plan.startNextAtSec; }
+  double mixEnd() const { return plan.startNextAtSec + plan.mixBeats * 60.0 / 124; }
+};
+}  // namespace
+
+TEST(EngineBeatmix, beatmixStaysAlignedWithin20ms) {
+  MixSetup m;
+  ASSERT_EQ(m.plan.kind, nd::TransitionKind::Beatmix);
+  nd::Engine e(kRate, false);
+  e.playNow(dec(onlyChannel(clickTrack(evenBeats(124, 0.1, 40), 40, kRate), 0)), 0, m.out, 1);
+  e.setNext(dec(onlyChannel(clickTrack(evenBeats(126, 0.2, 80), 80, kRate), 1)), 0, m.in, 2);
+  EXPECT_EQ(e.nextTransitionKind(), 2);
+  auto out = renderSec(e, m.mixEnd() + 1);
+  const auto left = peaks(out, 0, m.mixStart() - 0.05, m.mixEnd(), 0.01f);
+  const auto right = peaks(out, 1, m.mixStart() - 0.05, m.mixEnd(), 0.01f);
+  ASSERT_GE(right.size(), static_cast<size_t>(m.plan.mixBeats - 2));
+  double sumAbs = 0;
+  for (double r : right) {
+    double best = 1e9;
+    for (double l : left) best = std::min(best, std::fabs(l - r));
+    EXPECT_LE(best, 0.020) << "incoming beat at " << r;
+    sumAbs += best;
+  }
+  EXPECT_LE(sumAbs / right.size(), 0.005);
+  bool started = false;
+  for (const auto& ev : drain(e)) started |= ev.type == nd::EngineEvent::TrackStarted && ev.token == 2;
+  EXPECT_TRUE(started);
+}
+
+TEST(EngineBeatmix, bassSwapAtMidpoint) {
+  MixSetup m;
+  const double mid = (m.mixStart() + m.mixEnd()) / 2;
+  {  // incoming bass is held back until the midpoint
+    nd::Engine e(kRate, false);
+    e.playNow(dec(silence(40, kRate)), 0, m.out, 1);
+    e.setNext(dec(sine(60, -12, 80, kRate)), 0, m.in, 2);
+    auto out = renderSec(e, m.mixEnd() + 0.5);
+    EXPECT_LT(linToDb(rmsCh(out, 0, m.mixStart() + 0.1, mid - 0.1)) - linToDb(rmsCh(out, 0, mid + 0.1, m.mixEnd())), -30);
+  }
+  {  // outgoing bass is cut after the midpoint
+    nd::Engine e(kRate, false);
+    e.playNow(dec(sine(60, -12, 40, kRate)), 0, m.out, 1);
+    e.setNext(dec(silence(80, kRate)), 0, m.in, 2);
+    auto out = renderSec(e, m.mixEnd() + 0.5);
+    EXPECT_LT(linToDb(rmsCh(out, 0, mid + 0.1, m.mixEnd())) - linToDb(rmsCh(out, 0, m.mixStart() + 0.1, mid - 0.1)), -30);
+  }
+}
+
+TEST(EngineBeatmix, tempoRampsBackAfterMix) {
+  MixSetup m;
+  nd::Engine e(kRate, false);
+  e.playNow(dec(silence(40, kRate)), 0, m.out, 1);
+  e.setNext(dec(onlyChannel(clickTrack(evenBeats(126, 0.2, 80), 80, kRate), 1)), 0, m.in, 2);
+  const double settled = m.mixEnd() + 32 * 60.0 / 124 + 1;
+  auto out = renderSec(e, settled + 8);
+  const auto r = onsets(out, 1, settled, settled + 8);
+  ASSERT_GE(r.size(), 10u);
+  for (size_t i = 1; i < r.size(); ++i) EXPECT_NEAR(r[i] - r[i - 1], 60.0 / 126, 0.002) << i;
+}
+
+TEST(EngineBeatmix, skipDuringBeatmixStartsNextCleanly) {
+  MixSetup m;
+  nd::Engine e(kRate, false);
+  e.playNow(dec(sine(440, -12, 40, kRate)), 0, m.out, 1);
+  e.setNext(dec(sine(550, -12, 80, kRate)), 0, m.in, 2);
+  renderSec(e, m.mixStart() + 4);
+  e.setNext(dec(sine(660, -12, 30, kRate)), 0, cold(30), 3);
+  e.skip();
+  auto out = renderSec(e, 2.0);
+  for (double t = 0; t < 1.95; t += 0.01) ASSERT_GT(rmsDb(out, t, 0.01), -50) << "gap at " << t;
+  EXPECT_LT(rmsCh(out, 0, 0.5, 1.5) / rmsCh(out, 0, 0.0, 0.01), 10.0);  // sanity: still one song's level
+  drain(e);
+  EXPECT_EQ(e.liveVoiceCount(), 1u);
+}
+
+TEST(EngineBeatmix, beatmixDisallowedFades) {
+  MixSetup m;
+  nd::Engine e(kRate, false);
+  e.setBeatmixAllowed(false);
+  e.playNow(dec(sine(440, -12, 40, kRate)), 0, timing(fade(30, 40), 124, 0.1), 1);
+  e.setNext(dec(sine(550, -12, 80, kRate)), 0, m.in, 2);
+  EXPECT_EQ(e.nextTransitionKind(), 1);
+  EXPECT_NEAR(e.nextTransitionAtSec(), 31.0, 1e-9);
+}
