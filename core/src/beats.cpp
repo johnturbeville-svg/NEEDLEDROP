@@ -5,6 +5,7 @@
 #include <vector>
 
 #include "dsp/onsets/DetectionFunction.h"
+#include "dsp/tempotracking/DownBeat.h"
 #include "dsp/tempotracking/TempoTrackV2.h"
 
 namespace nd {
@@ -16,6 +17,45 @@ constexpr size_t kMinBeats = 16;
 // steadiness already proves a beat, and a weak-onset song that can beatmix must not lose it.
 constexpr double kMinBeatStrength = 0.4;
 constexpr double kMaxResidualMs = 50.0;  // residual RMS at which steadiness reaches 0
+constexpr size_t kDownbeatDecimation = 16;
+
+// Which of the 4 beat positions starts the bar (qm-dsp DownBeat: the beat with the most spectral change
+// across it), as a grid beat index mod 4, with confidence = how far the best position beats the next.
+void findDownbeat(const float* mono, size_t frames, int rate, const std::vector<double>& beatFrames,
+                  const BeatGrid& grid, BeatGrid& out) {
+  DownBeat db(static_cast<float>(rate), kDownbeatDecimation, kStep);
+  db.setBeatsPerBar(4);
+  for (size_t pos = 0; pos + kStep <= frames; pos += kStep) db.pushAudioBlock(mono + pos);
+  size_t len = 0;
+  const float* audio = db.getBufferedAudio(len);
+  std::vector<int> downbeats;
+  db.findDownBeats(audio, len, beatFrames, downbeats);
+  std::vector<double> sd;
+  db.getBeatSD(sd);
+  if (downbeats.empty() || sd.empty()) return;
+
+  double score[4] = {0, 0, 0, 0};
+  for (int b = 0; b < 4; ++b) {  // DownBeat's own grouping: beat b scores the change just before it
+    int count = 0;
+    for (int ex = b - 1; ex < static_cast<int>(sd.size()); ex += 4) {
+      if (ex < 0) continue;
+      score[b] += sd[static_cast<size_t>(ex)];
+      ++count;
+    }
+    if (count > 0) score[b] /= count;
+  }
+  double best = 0, second = 0;
+  for (double v : score) {
+    if (v > best) { second = best; best = v; } else if (v > second) second = v;
+  }
+  out.downbeatConfidence = best > 0 ? (best - second) / best : 0;
+  if (out.downbeatConfidence < kMinDownbeatConfidence) return;
+
+  const double beatSec = 60.0 / grid.bpm;
+  const double t = beatFrames[static_cast<size_t>(downbeats.front())] * kStep / rate;
+  const long idx = std::lround((t - grid.firstBeatSec) / beatSec);
+  out.downbeatPhase = static_cast<int>(((idx % 4) + 4) % 4);
+}
 }  // namespace
 
 BeatGrid analyzeBeats(const float* mono, size_t frames, int rate) {
@@ -91,6 +131,10 @@ BeatGrid analyzeBeats(const float* mono, size_t frames, int rate) {
   g.firstBeatSec = std::max(0.0, c - std::floor(c / s) * s);  // rounding can give -1e-17
   g.steadiness = std::clamp(1.0 - rmsMs / kMaxResidualMs, 0.0, 1.0);
   if (g.steadiness < kMinSteadiness && strength < kMinBeatStrength) return none;
+
+  std::vector<double> beatFrames(beats.size());  // tracker beats in absolute df frames (undo the dropped 2)
+  for (size_t i = 0; i < beats.size(); ++i) beatFrames[i] = beats[i] + 2;
+  findDownbeat(mono, frames, rate, beatFrames, g, g);
   return g;
 }
 
