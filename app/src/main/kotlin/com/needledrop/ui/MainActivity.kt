@@ -56,6 +56,7 @@ private fun App(vm: PartyViewModel) {
     val s by vm.state.collectAsState()
     val tracks by vm.tracks.collectAsState()
     val progress by vm.progress.collectAsState()
+    val fullProgress by vm.fullProgress.collectAsState()
     val sources by vm.sources.collectAsState()
     val playlists by vm.playlists.collectAsState()
     val scanning by vm.scanning.collectAsState()
@@ -92,7 +93,7 @@ private fun App(vm: PartyViewModel) {
     if (screen == Screen.Settings) {
         BackHandler { screen = Screen.Party }
         SettingsScreen(
-            s.partyBoost, s.volume, sources, progress, scanning, playlists,
+            s.partyBoost, s.volume, sources, progress, fullProgress, scanning, playlists,
             onPartyBoost = { vm.party.setPartyBoost(it) },
             onSteps = { vm.party.setVolumeSteps(it) },
             onCap = { vm.party.setVolumeCap(it) },

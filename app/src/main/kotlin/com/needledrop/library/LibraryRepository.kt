@@ -6,6 +6,7 @@ import com.needledrop.domain.Track
 import com.needledrop.domain.TrackDefaults
 import com.needledrop.domain.YearTags
 import com.needledrop.domain.engine.FastAnalysis
+import com.needledrop.domain.engine.FullAnalysis
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
@@ -37,6 +38,7 @@ class LibraryRepository(
     private val trees: (String) -> DocumentTree?,
     private val files: FileAccess,
     private val analyzer: (Int, String) -> FastAnalysis?,
+    private val fullAnalyzer: (Int, String) -> FullAnalysis?,
     private val clock: () -> Long = System::currentTimeMillis,
 ) {
     private val dao = db.dao()
@@ -51,6 +53,7 @@ class LibraryRepository(
             dao.deleteTracksOf(s.id)
             dao.deleteSource(s.id)
             dao.deleteOrphanAnalysis()
+            dao.deleteOrphanMusic()
         }
     }
 
@@ -179,6 +182,22 @@ class LibraryRepository(
     }
 
     suspend fun pendingAnalysis(limit: Int): List<Long> = dao.pendingAnalysis(limit)
+
+    suspend fun musicFor(trackId: Long): MusicAnalysisEntity? = dao.music(trackId)
+
+    /** Second pass (beats, key, chords, waveform). Null if unreadable right now or undecodable. */
+    suspend fun analyzeFullNow(trackId: Long): MusicAnalysisEntity? {
+        val t = dao.track(trackId) ?: return null
+        val fd = files.openFd(t.uri) ?: return null  // unreadable right now: don't mark failed
+        val row = fullAnalyzer(fd, t.ext)?.let { MusicAnalysisEntity.from(trackId, it) } ?: MusicAnalysisEntity(trackId, failed = true)
+        dao.upsertMusic(row)
+        return row.takeUnless { it.failed }
+    }
+
+    /** Songs with a successful fast pass, present and connected, still lacking the second pass. */
+    suspend fun pendingFullAnalysis(limit: Int): List<Long> = dao.pendingFullAnalysis(limit)
+
+    fun fullAnalysisProgress(): Flow<Pair<Int, Int>> = combine(dao.fullAnalyzedCount(), dao.trackCount()) { a, t -> a to t }
 
     fun analysisProgress(): Flow<Pair<Int, Int>> = combine(dao.analyzedCount(), dao.trackCount()) { a, t -> a to t }
 

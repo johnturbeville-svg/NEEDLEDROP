@@ -32,6 +32,7 @@ fun SettingsScreen(
     volume: VolumeSettings,
     sources: List<SourceEntity>,
     progress: Pair<Int, Int>,
+    fullProgress: Pair<Int, Int>,
     scanning: Boolean,
     playlists: List<PlaylistSummary>,
     onPartyBoost: (Boolean) -> Unit,
@@ -84,7 +85,7 @@ fun SettingsScreen(
             OutlinedButton(onClick = onRescan, enabled = !scanning) { Text(if (scanning) "Scanning…" else "Rescan") }
         }
         val (done, total) = progress
-        Text("Analyzed $done of $total songs")
+        Text("Fast pass $done/$total · Beats & key ${fullProgress.first}/${fullProgress.second}")
         if (total > 0) LinearProgressIndicator(progress = { done.toFloat() / total }, modifier = Modifier.fillMaxWidth())
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             OutlinedButton(onClick = { onAnalyze(false) }) { Text("Analyze now") }

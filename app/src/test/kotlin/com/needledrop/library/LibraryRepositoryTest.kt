@@ -4,7 +4,9 @@ import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import com.needledrop.domain.TrackDefaults
 import com.needledrop.domain.engine.Edges
+import com.needledrop.domain.engine.Chord
 import com.needledrop.domain.engine.FastAnalysis
+import com.needledrop.domain.engine.FullAnalysis
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.runTest
 import org.junit.After
@@ -45,6 +47,8 @@ class LibraryRepositoryTest {
     private var now = 1_000_000L
     private val analysis = FastAnalysis(-9.0, -0.5, Edges(200.0, 0.5, 195.0, 185.0, coldEnding = false))
     private var analyzerCalls = 0
+    private var full: FullAnalysis? = FullAnalysis(124.0, 0.25, 0.9, 9, true,
+        listOf(Chord(0.0, 9, true), Chord(2.5, 5, false)), FloatArray(400) { it / 400f })
     private lateinit var repo: LibraryRepository
 
     private fun add(rel: String, fp: String, lastModified: Long = 500L, t: Tags? = Tags("T $rel", "Chicago", "VII", "1976", "Rock", 200_000)) {
@@ -63,6 +67,7 @@ class LibraryRepositoryTest {
             trees = { if (it == SRC && mounted) tree else null },
             files = files,
             analyzer = { _, _ -> analyzerCalls++; analysis },
+            fullAnalyzer = { _, _ -> full },
             clock = { now },
         )
     }
@@ -222,7 +227,7 @@ class LibraryRepositoryTest {
 
     @Test
     fun failedAnalysisIsMarkedAndNotRetriedForever() = runTest {
-        repo = LibraryRepository(db, { tree }, files, { _, _ -> null }, { now })
+        repo = LibraryRepository(db, { tree }, files, { _, _ -> null }, { _, _ -> full }, { now })
         repo.addSource(SRC, SourceKind.FOLDER, "Music")
         add("bad.mp3", "fp-a")
         repo.rescan()
@@ -296,5 +301,65 @@ class LibraryRepositoryTest {
         mounted = false
         assertEquals(ids, repo.unreachableTracksWith(ids.first()))
         assertTrue(repo.tracks().first().none { it.available })
+    }
+
+    private suspend fun oneTrack(): Long {
+        repo.addSource(SRC, SourceKind.FOLDER, "Music")
+        add("a.mp3", "fp-a")
+        repo.rescan()
+        return repo.tracks().first().single().id
+    }
+
+    @Test
+    fun fullPassRunsOnlyAfterFastPass() = runTest {
+        val id = oneTrack()
+        assertTrue(repo.pendingFullAnalysis(10).isEmpty())
+        repo.analyzeNow(id)
+        assertEquals(listOf(id), repo.pendingFullAnalysis(10))
+        repo.analyzeFullNow(id)
+        assertTrue(repo.pendingFullAnalysis(10).isEmpty())
+    }
+
+    @Test
+    fun fullPassSkipsUnmounted() = runTest {
+        val id = oneTrack()
+        repo.analyzeNow(id)
+        mounted = false
+        repo.rescan()
+        assertTrue(repo.pendingFullAnalysis(10).isEmpty())
+    }
+
+    @Test
+    fun undecodableFullMarksFailedOnce() = runTest {
+        val id = oneTrack()
+        repo.analyzeNow(id)
+        full = null
+        assertNull(repo.analyzeFullNow(id))
+        assertTrue(repo.musicFor(id)!!.failed)
+        assertTrue(repo.pendingFullAnalysis(10).isEmpty())
+    }
+
+    @Test
+    fun unreadableFileIsNotMarkedFailed() = runTest {
+        val id = oneTrack()
+        repo.analyzeNow(id)
+        files.fingerprints.clear()  // openFd now fails
+        assertNull(repo.analyzeFullNow(id))
+        assertNull(repo.musicFor(id))
+    }
+
+    @Test
+    fun chordsRoundTripThroughStorage() = runTest {
+        val id = oneTrack()
+        repo.analyzeNow(id)
+        repo.analyzeFullNow(id)
+        val m = repo.musicFor(id)!!
+        assertEquals(124.0, m.bpm, 0.0)
+        assertEquals(9, m.keyTonic)
+        assertTrue(m.keyMinor)
+        assertEquals(listOf(Chord(0.0, 9, true), Chord(2.5, 5, false)), m.chordList())
+        assertEquals(400, m.waveformValues().size)
+        assertEquals(0.5f, m.waveformValues()[200], 1f / 255)
+        assertEquals(1 to 1, repo.fullAnalysisProgress().first())
     }
 }

@@ -35,6 +35,8 @@ android {
     }
 
     testOptions { unitTests.isIncludeAndroidResources = true }
+    // Room schema history, used by migration tests
+    sourceSets["debug"].assets.srcDir("$projectDir/schemas")  // Robolectric reads assets from the debug variant
 }
 
 kotlin { compilerOptions { jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17) } }
@@ -55,6 +57,7 @@ dependencies {
     implementation(libs.room.runtime)
     implementation(libs.room.ktx)
     ksp(libs.room.compiler)
+    testImplementation(libs.room.testing)
     implementation(libs.coroutines.android)
     implementation(libs.work.runtime)
     implementation(libs.media3.session)
@@ -68,4 +71,8 @@ dependencies {
     testImplementation(libs.coroutines.test)
     testImplementation(platform(libs.compose.bom))
     testImplementation(libs.compose.ui.test.junit4)
+}
+
+ksp {
+    arg("room.schemaLocation", "$projectDir/schemas")
 }
