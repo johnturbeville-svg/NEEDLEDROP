@@ -21,10 +21,13 @@ double foldedBpm(double out, double in) {
   return 0.0;
 }
 
-// First bar line (first beat + 4k beats) at or after t.
-double barAtOrAfter(double first, double beat, double t) {
-  const double k = std::ceil((t - first) / (4 * beat) - 1e-9);
-  return first + std::max(0.0, k) * 4 * beat;
+constexpr int kPhraseBeats = 32;  // 8 bars
+
+// First bar line (grid beat index phase + 4k, k >= 0) at or after t.
+double barAtOrAfter(double first, double beat, int phase, double t) {
+  const double origin = first + phase * beat;
+  const double k = std::ceil((t - origin) / (4 * beat) - 1e-9);
+  return origin + std::max(0.0, k) * 4 * beat;
 }
 }  // namespace
 
@@ -53,17 +56,31 @@ TransitionPlan planTransition(const TrackTiming& out, const TrackTiming& in, boo
 
   const double outBeat = 60.0 / out.grid.bpm, inBeat = 60.0 / inBpm;
   const double outroEnd = nonNeg(out.edges.outro == Outro::Fade ? out.edges.fadeStartSec : out.edges.endOfAudioSec);
+  // Bar lines start at the song's "one" when its downbeat is confident; otherwise at the first grid beat (Plan 2).
+  const bool outSure = out.grid.downbeatPhase >= 0 && out.grid.downbeatPhase <= 3;
+  const double outOrigin = out.grid.firstBeatSec + (outSure ? out.grid.downbeatPhase : 0) * outBeat;
   // Last outgoing bar line at or before the outro end.
-  const double bars = std::floor((outroEnd - out.grid.firstBeatSec) / (4 * outBeat) + 1e-9);
+  const double bars = std::floor((outroEnd - outOrigin) / (4 * outBeat) + 1e-9);
   if (bars < 0) return fallback;
-  const double mixEnd = out.grid.firstBeatSec + bars * 4 * outBeat;
+  double mixEnd = outOrigin + bars * 4 * outBeat;
 
   int beats = 0;
   for (int b : {kMixBeats, kMinMixBeats})
     if (mixEnd - b * outBeat >= out.grid.firstBeatSec - 1e-9) { beats = b; break; }
   if (beats == 0) return fallback;
 
-  const double inStart = barAtOrAfter(in.grid.firstBeatSec, inBeat, nonNeg(in.edges.leadingSilenceSec));
+  if (outSure) {  // end on the latest phrase line (at most one phrase back) if the same mix still fits before it
+    const double phraseLen = kPhraseBeats * outBeat;
+    const double phrase = outOrigin + std::floor((mixEnd - outOrigin) / phraseLen + 1e-9) * phraseLen;
+    if (mixEnd - phrase <= phraseLen + 1e-9 && phrase - beats * outBeat >= out.grid.firstBeatSec - 1e-9) mixEnd = phrase;
+  }
+
+  // The incoming song enters on its first "one" after its silence: bars of 4 of its own beats (also when its tempo
+  // is folded). Not confident: Plan 2's bars of 4 mix beats from its first beat.
+  const bool inSure = in.grid.downbeatPhase >= 0 && in.grid.downbeatPhase <= 3;
+  const double inStart = inSure ? barAtOrAfter(in.grid.firstBeatSec, 60.0 / in.grid.bpm, in.grid.downbeatPhase,
+                                               nonNeg(in.edges.leadingSilenceSec))
+                                : barAtOrAfter(in.grid.firstBeatSec, inBeat, 0, nonNeg(in.edges.leadingSilenceSec));
   if (inStart + beats * inBeat > nonNeg(in.edges.endOfAudioSec)) return fallback;  // incoming too short to mix
 
   TransitionPlan p;
