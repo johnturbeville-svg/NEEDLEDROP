@@ -111,4 +111,21 @@ inline std::vector<float> mono(const std::vector<float>& stereo) {
   for (size_t i = 0; i < m.size(); ++i) m[i] = 0.5f * (stereo[2 * i] + stereo[2 * i + 1]);
   return m;
 }
+
+// Stereo triad: root, third, fifth plus each an octave up, total about -18 dBFS.
+inline std::vector<float> triad(int rootMidi, bool minor, double seconds, int rate) {
+  const int notes[] = {rootMidi, rootMidi + (minor ? 3 : 4), rootMidi + 7};
+  std::vector<float> v(static_cast<size_t>(seconds * rate) * 2, 0.0f);
+  const double amp = dbToLin(-18) / 6;
+  for (int n : notes)
+    for (int oct = 0; oct < 2; ++oct) {
+      const double hz = 440.0 * std::pow(2.0, (n + 12 * oct - 69) / 12.0);
+      for (size_t i = 0; i < v.size() / 2; ++i) {
+        const float x = static_cast<float>(amp * std::sin(2 * M_PI * hz * i / rate));
+        v[2 * i] += x;
+        v[2 * i + 1] += x;
+      }
+    }
+  return v;
+}
 }  // namespace ndtest
