@@ -70,7 +70,8 @@ class PartyPlayer(
         }
         val m = access.musicFor(t.id)?.takeIf { !it.failed && it.bpm > 0 }
         val edges = Edges(a.durationSec, a.leadingSilenceSec, a.endOfAudioSec, a.fadeStartSec, a.coldEnding,
-            bpm = m?.bpm ?: 0.0, firstBeatSec = (m?.firstBeatSec ?: 0.0).coerceAtLeast(0.0), steadiness = m?.steadiness ?: 0.0, hasGrid = m != null)
+            bpm = m?.bpm ?: 0.0, firstBeatSec = (m?.firstBeatSec ?: 0.0).coerceAtLeast(0.0), steadiness = m?.steadiness ?: 0.0, hasGrid = m != null,
+            downbeatPhase = m?.downbeatPhase?.takeIf { it in 0..3 } ?: -1)
         return Prepared(fd, ext, computeGainDb(a.integratedLufs, targetLufs()), edges)
     }
 

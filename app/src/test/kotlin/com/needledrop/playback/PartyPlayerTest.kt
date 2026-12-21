@@ -90,6 +90,20 @@ class PartyPlayerTest {
     }
 
     @Test
+    fun downbeatReachesEngine() = runTest {
+        access.music[1] = MusicAnalysisEntity(1, failed = false, bpm = 124.0, firstBeatSec = 0.3, steadiness = 0.9, downbeatPhase = 2)
+        player.start(PlayOrder.ByDateAdded(false))
+        assertEquals(2, engine.loads.single().edges.downbeatPhase)
+    }
+
+    @Test
+    fun unknownDownbeatIsMinusOne() = runTest {
+        access.music[1] = MusicAnalysisEntity(1, failed = false, bpm = 124.0, firstBeatSec = 0.3, steadiness = 0.9)
+        player.start(PlayOrder.ByDateAdded(false))
+        assertEquals(-1, engine.loads.single().edges.downbeatPhase)
+    }
+
+    @Test
     fun roundingNegativeFirstBeatDoesNotCrash() = runTest {
         access.music[1] = MusicAnalysisEntity(1, failed = false, bpm = 124.0, firstBeatSec = -1e-17, steadiness = 0.9)
         player.start(PlayOrder.ByDateAdded(false))
