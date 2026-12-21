@@ -196,7 +196,7 @@ TEST(Downbeats, incomingNeverSkipsItsIntro) {  // guard: the first "one" after t
 
 TEST(Downbeats, outgoingEndsOnPhraseWithinOnePhrase) {
   // grid from 0, phase 0: bar-line end 204 s (beat 408), phrase lines every 16 s -> mix ends at 192 (beat 384)
-  const auto p = nd::planTransition(phased(timed(cold(205), 120, 0.0), 0), timed(cold(240), 120, 0.0), true);
+  const auto p = nd::planTransition(phased(timed(cold(205), 120, 0.0), 0), phased(timed(cold(240), 120, 0.0), 0), true);
   ASSERT_EQ(p.kind, nd::TransitionKind::Beatmix);
   EXPECT_EQ(p.mixBeats, 32);
   EXPECT_NEAR(p.startNextAtSec + 32 * 0.5, 192.0, 1e-9);
@@ -205,7 +205,7 @@ TEST(Downbeats, outgoingEndsOnPhraseWithinOnePhrase) {
 
 TEST(Downbeats, phraseNeverShortensMix) {
   // bar-line end 12 s leaves room for 16 beats; the only phrase line before it (0 s) leaves none: keep the bar end
-  const auto p = nd::planTransition(phased(timed(cold(12), 120, 0.0), 0), timed(cold(240), 120, 0.0), true);
+  const auto p = nd::planTransition(phased(timed(cold(12), 120, 0.0), 0), phased(timed(cold(240), 120, 0.0), 0), true);
   ASSERT_EQ(p.kind, nd::TransitionKind::Beatmix);
   EXPECT_EQ(p.mixBeats, 16);
   EXPECT_NEAR(p.startNextAtSec + 16 * 0.5, 12.0, 1e-9);
@@ -227,4 +227,17 @@ TEST(Downbeats, foldedPairAlignsDownbeats) {
   ASSERT_EQ(p.kind, nd::TransitionKind::Beatmix);
   EXPECT_TRUE(onGrid(p.nextStartOffsetSec, 0.3 + inOwnBeat, 4 * inOwnBeat));
   EXPECT_NEAR(p.incomingBeatSec, 60.0 / 140, 1e-9);  // still mixed beat-for-beat at the folded tempo
+}
+
+TEST(Downbeats, phrasesOnlyWhenBothSure) {  // review fix: no phrase to line up with -> don't cut the outgoing song
+  const auto p = nd::planTransition(phased(timed(cold(205), 120, 0.0), 0), timed(cold(240), 120, 0.0), true);
+  ASSERT_EQ(p.kind, nd::TransitionKind::Beatmix);
+  EXPECT_NEAR(p.startNextAtSec + 32 * 0.5, 204.0, 1e-9);  // last bar line before the outro
+}
+
+TEST(Downbeats, phrasesCountFromFirstOneAfterSilence) {  // review fix: the grid is extrapolated into the silence
+  // grid from 0 but music from 2 s: phrases at 2 + 16k -> the mix ends at 194, not 192
+  const auto p = nd::planTransition(phased(timed(cold(205, 2.0), 120, 0.0), 0), phased(timed(cold(240), 120, 0.0), 0), true);
+  ASSERT_EQ(p.kind, nd::TransitionKind::Beatmix);
+  EXPECT_NEAR(p.startNextAtSec + 32 * 0.5, 194.0, 1e-9);
 }

@@ -13,9 +13,10 @@ struct BeatGrid {
 };
 
 constexpr double kMinSteadiness = 0.7;
-// Measured on the test signals: chord change every bar 0.87 / 0.92 (pickup); ambiguous cases at most 0.37
-// (chords every 2 beats 0.37, plain clicks 0.26, 3/4 waltz 0.09). 0.5 sits between with margin both sides.
-constexpr double kMinDownbeatConfidence = 0.5;
+// Measured on test signals at 100-150 BPM with the "one" on each of the 4 beats: chord change every bar
+// 0.42-0.75. Truly ambiguous at most 0.28 (two chords alternating every 2 beats ~0.01, 3/4 waltz <= 0.22,
+// plain clicks <= 0.28). 0.35 sits between.
+constexpr double kMinDownbeatConfidence = 0.35;
 
 BeatGrid analyzeBeats(const float* mono, size_t frames, int rate);
 

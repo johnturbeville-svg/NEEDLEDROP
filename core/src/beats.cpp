@@ -132,8 +132,19 @@ BeatGrid analyzeBeats(const float* mono, size_t frames, int rate) {
   g.steadiness = std::clamp(1.0 - rmsMs / kMaxResidualMs, 0.0, 1.0);
   if (g.steadiness < kMinSteadiness && strength < kMinBeatStrength) return none;
 
-  std::vector<double> beatFrames(beats.size());  // tracker beats in absolute df frames (undo the dropped 2)
-  for (size_t i = 0; i < beats.size(); ++i) beatFrames[i] = beats[i] + 2;
+  // Tracker beats in absolute df frames (undo the dropped 2), refined to sub-frame precision on the onset curve:
+  // DownBeat's analysis window is exactly one beat, so a whole-frame (11.6 ms) error lets the previous chord leak
+  // in and roughly halves the confidence at some tempos.
+  std::vector<double> beatFrames(beats.size());
+  for (size_t i = 0; i < beats.size(); ++i) {
+    double off = 0;
+    const auto k = static_cast<size_t>(beats[i]);
+    if (k >= 1 && k + 1 < df.size()) {
+      const double y0 = df[k - 1], y1 = df[k], y2 = df[k + 1], d = y0 - 2 * y1 + y2;
+      if (d < 0) off = std::clamp(0.5 * (y0 - y2) / d, -0.5, 0.5);  // parabolic peak
+    }
+    beatFrames[i] = beats[i] + 2 + off;
+  }
   findDownbeat(mono, frames, rate, beatFrames, g, g);
   return g;
 }

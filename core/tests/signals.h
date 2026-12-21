@@ -131,7 +131,7 @@ inline std::vector<float> triad(int rootMidi, bool minor, double seconds, int ra
 // Clicks on every beat plus a sustained triad that changes every `beatsPerChange` beats, the changes falling
 // on beat indices firstChangeBeat + k * beatsPerChange (cycling C, F, G, Am): harmony marks the bar.
 inline std::vector<float> barMusic(double bpm, double firstBeat, double seconds, int rate, int beatsPerChange,
-                                   int firstChangeBeat) {
+                                   int firstChangeBeat, int chordCycle = 4) {
   const auto beats = evenBeats(bpm, firstBeat, seconds);
   auto v = clickTrack(beats, seconds, rate);
   const int roots[] = {60, 65, 67, 57};
@@ -141,7 +141,8 @@ inline std::vector<float> barMusic(double bpm, double firstBeat, double seconds,
     if (beats[k] > 0) changes.push_back(beats[k]);
   changes.push_back(seconds);
   for (size_t c = 0; c + 1 < changes.size(); ++c) {
-    const auto seg = triad(roots[c % 4], minor[c % 4], changes[c + 1] - changes[c], rate);
+    const size_t chord = c % static_cast<size_t>(chordCycle);
+    const auto seg = triad(roots[chord], minor[chord], changes[c + 1] - changes[c], rate);
     const size_t at = static_cast<size_t>(changes[c] * rate) * 2;
     for (size_t i = 0; i < seg.size() && at + i < v.size(); ++i) v[at + i] += seg[i];
   }

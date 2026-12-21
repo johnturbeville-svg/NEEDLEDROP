@@ -69,15 +69,23 @@ TransitionPlan planTransition(const TrackTiming& out, const TrackTiming& in, boo
     if (mixEnd - b * outBeat >= out.grid.firstBeatSec - 1e-9) { beats = b; break; }
   if (beats == 0) return fallback;
 
-  if (outSure) {  // end on the latest phrase line (at most one phrase back) if the same mix still fits before it
+  const bool inSure = in.grid.downbeatPhase >= 0 && in.grid.downbeatPhase <= 3;
+  if (outSure && inSure) {
+    // Both songs have bars: end on the latest outgoing phrase line (at most one phrase back) if the same mix still
+    // fits before it, so the incoming intro phrase starts with an outgoing phrase. Phrases count from the outgoing
+    // song's first "one" after its leading silence (the grid itself is extrapolated back into the silence).
     const double phraseLen = kPhraseBeats * outBeat;
-    const double phrase = outOrigin + std::floor((mixEnd - outOrigin) / phraseLen + 1e-9) * phraseLen;
-    if (mixEnd - phrase <= phraseLen + 1e-9 && phrase - beats * outBeat >= out.grid.firstBeatSec - 1e-9) mixEnd = phrase;
+    const double phraseOrigin =
+        barAtOrAfter(out.grid.firstBeatSec, outBeat, out.grid.downbeatPhase, nonNeg(out.edges.leadingSilenceSec));
+    if (phraseOrigin <= mixEnd + 1e-9) {
+      const double phrase = phraseOrigin + std::floor((mixEnd - phraseOrigin) / phraseLen + 1e-9) * phraseLen;
+      if (mixEnd - phrase <= phraseLen + 1e-9 && phrase - beats * outBeat >= out.grid.firstBeatSec - 1e-9)
+        mixEnd = phrase;
+    }
   }
 
   // The incoming song enters on its first "one" after its silence: bars of 4 of its own beats (also when its tempo
   // is folded). Not confident: Plan 2's bars of 4 mix beats from its first beat.
-  const bool inSure = in.grid.downbeatPhase >= 0 && in.grid.downbeatPhase <= 3;
   const double inStart = inSure ? barAtOrAfter(in.grid.firstBeatSec, 60.0 / in.grid.bpm, in.grid.downbeatPhase,
                                                nonNeg(in.edges.leadingSilenceSec))
                                 : barAtOrAfter(in.grid.firstBeatSec, inBeat, 0, nonNeg(in.edges.leadingSilenceSec));

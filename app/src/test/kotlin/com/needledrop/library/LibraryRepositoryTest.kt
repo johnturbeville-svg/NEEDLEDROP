@@ -361,6 +361,21 @@ class LibraryRepositoryTest {
     }
 
     @Test
+    fun failedTopUpKeepsEarlierAnalysis() = runTest {
+        val id = oneTrack()
+        repo.analyzeNow(id)
+        db.dao().upsertMusic(MusicAnalysisEntity(id, failed = false, bpm = 124.0, keyTonic = 9, keyMinor = true))
+        full = null  // the re-run fails (e.g. the card dropped mid-read)
+        repo.analyzeFullNow(id)
+        val m = repo.musicFor(id)!!
+        assertFalse(m.failed)
+        assertEquals(124.0, m.bpm, 0.0)
+        assertEquals(9, m.keyTonic)
+        assertEquals(-1, m.downbeatPhase)
+        assertTrue(repo.pendingFullAnalysis(10).isEmpty())
+    }
+
+    @Test
     fun fullPassSkipsUnmounted() = runTest {
         val id = oneTrack()
         repo.analyzeNow(id)
