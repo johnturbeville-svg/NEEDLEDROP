@@ -84,4 +84,31 @@ class VectorDecoder : public nd::Decoder {
   int64_t pos_ = 0;
 };
 
+
+// Stereo 10 ms decaying-sine clicks at the given times.
+inline std::vector<float> clickTrack(const std::vector<double>& beatTimesSec, double totalSec, int rate, double freqHz = 1000) {
+  std::vector<float> v(static_cast<size_t>(totalSec * rate) * 2, 0.0f);
+  const int len = rate / 100;
+  for (double t : beatTimesSec) {
+    const size_t start = static_cast<size_t>(t * rate);
+    for (int i = 0; i < len && start + i < v.size() / 2; ++i) {
+      const float x = static_cast<float>(0.8 * std::exp(-5.0 * i / len) * std::sin(2 * M_PI * freqHz * i / rate));
+      v[2 * (start + i)] += x;
+      v[2 * (start + i) + 1] += x;
+    }
+  }
+  return v;
+}
+
+inline std::vector<double> evenBeats(double bpm, double firstSec, double totalSec) {
+  std::vector<double> b;
+  for (double t = firstSec; t < totalSec; t += 60.0 / bpm) b.push_back(t);
+  return b;
+}
+
+inline std::vector<float> mono(const std::vector<float>& stereo) {
+  std::vector<float> m(stereo.size() / 2);
+  for (size_t i = 0; i < m.size(); ++i) m[i] = 0.5f * (stereo[2 * i] + stereo[2 * i + 1]);
+  return m;
+}
 }  // namespace ndtest

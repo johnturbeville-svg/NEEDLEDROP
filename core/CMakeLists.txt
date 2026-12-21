@@ -23,6 +23,15 @@ target_include_directories(nd_third_party
   PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/third_party/ebur128/queue)
 target_compile_definitions(nd_third_party
   PUBLIC OUTSIDE_SPEEX RANDOM_PREFIX=nd_speex FLOATING_POINT EXPORT=)
+# qm-dsp (beat tracking, key, chroma) — C++, vendored subset
+file(GLOB_RECURSE ND_QM_SOURCES CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/third_party/qm-dsp/*.cpp)
+target_sources(nd_third_party PRIVATE ${ND_QM_SOURCES}
+  ${CMAKE_CURRENT_SOURCE_DIR}/third_party/qm-dsp/ext/kissfft/kiss_fft.c
+  ${CMAKE_CURRENT_SOURCE_DIR}/third_party/qm-dsp/ext/kissfft/kiss_fftr.c)
+target_include_directories(nd_third_party
+  PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/third_party/qm-dsp
+  PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/third_party/qm-dsp/ext/kissfft)
+target_compile_definitions(nd_third_party PRIVATE kiss_fft_scalar=double)
 target_compile_options(nd_third_party PRIVATE -w)
 target_link_libraries(nd_third_party PUBLIC m)
 
