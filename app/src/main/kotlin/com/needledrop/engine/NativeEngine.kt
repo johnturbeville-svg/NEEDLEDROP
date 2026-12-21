@@ -39,6 +39,16 @@ class NativeEngine : EngineApi {
     override fun setBeatmixAllowed(on: Boolean) = nativeSetBeatmixAllowed(handle, on)
     override fun nextTransitionKind(): Int = nativeNextTransitionKind(handle)
 
+    /** Latency calibration: clicks over silence (music holds its place) until [stopClicks]. */
+    fun startClicks(bpm: Double) = nativeStartClicks(handle, bpm)
+    fun stopClicks() = nativeStopClicks(handle)
+    /** CLOCK_MONOTONIC ns at which each click since the last call left the engine. */
+    fun clickTimesNs(): LongArray = nativeClickTimesNs(handle)
+    /** Oboe's write-to-speaker estimate; null while the output is closed or it can't tell. */
+    fun outputLatencyMs(): Int? = nativeOutputLatencyMs(handle).takeIf { it >= 0 }
+    /** AudioDeviceInfo id of the routed output; 0 if unknown. */
+    fun outputDeviceId(): Int = nativeOutputDeviceId(handle)
+
     override fun pollEvents(): List<EngineEvent> {
         val raw = nativePollEvents(handle)
         return (raw.indices step 2).mapNotNull { EngineEvent.fromNative(raw[it].toInt(), raw[it + 1]) }
@@ -76,6 +86,11 @@ class NativeEngine : EngineApi {
         @JvmStatic private external fun nativeSetMasterGain(h: Long, g: Float)
         @JvmStatic private external fun nativePositionSec(h: Long): Double
         @JvmStatic private external fun nativeNextTransitionAtSec(h: Long): Double
+        @JvmStatic private external fun nativeStartClicks(h: Long, bpm: Double)
+        @JvmStatic private external fun nativeStopClicks(h: Long)
+        @JvmStatic private external fun nativeClickTimesNs(h: Long): LongArray
+        @JvmStatic private external fun nativeOutputLatencyMs(h: Long): Int
+        @JvmStatic private external fun nativeOutputDeviceId(h: Long): Int
         @JvmStatic private external fun nativeSetBeatmixAllowed(h: Long, on: Boolean)
         @JvmStatic private external fun nativeNextTransitionKind(h: Long): Int
         @JvmStatic private external fun nativePollEvents(h: Long): LongArray

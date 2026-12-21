@@ -49,6 +49,13 @@ class Engine {
   int nextTransitionKind() const;      // 0 cold, 1 fade, 2 beatmix; -1 when no next is set
   size_t liveVoiceCount() const;       // voices not yet freed (diagnostics/tests)
 
+  // Latency calibration: clicks over silence (music holds its place) until stopClicks().
+  void startClicks(double bpm);
+  void stopClicks();
+  // Output-frame index of each click rendered since startClicks, oldest first; returns how many were written.
+  int clickFrames(int64_t* out, int max);
+  int64_t framesRendered() const;  // total output frames rendered (audio clock)
+
   void render(float* outStereo, int frames);  // real-time safe when threaded
   bool pollEvent(EngineEvent& ev);
 

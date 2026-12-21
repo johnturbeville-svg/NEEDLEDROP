@@ -44,6 +44,8 @@ fun SettingsScreen(
     onAnalyze: (Boolean) -> Unit,
     onExport: (PlaylistSummary) -> Unit,
     onBack: () -> Unit,
+    speakerDelay: String = "",
+    onCalibrate: () -> Unit = {},
 ) {
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -56,6 +58,14 @@ fun SettingsScreen(
                 Text("Louder overall (−10 LUFS instead of −14). Quiet old songs get more limiting.", style = MaterialTheme.typography.bodySmall)
             }
             Switch(partyBoost, onPartyBoost)
+        }
+        HorizontalDivider()
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text(speakerDelay)
+                Text("Keeps the beat display in time with what you hear. Calibrate once per speaker.", style = MaterialTheme.typography.bodySmall)
+            }
+            OutlinedButton(onClick = onCalibrate) { Text("Calibrate") }
         }
         HorizontalDivider()
         Text("Volume steps")

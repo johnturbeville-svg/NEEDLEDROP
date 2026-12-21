@@ -9,6 +9,12 @@ data class YearRow(val year: Int, val count: Int)
 enum class DndAction { Toggle, OpenSettings }
 
 object PartyUiLogic {
+    fun speakerDelayLabel(ms: Int, calibrated: Boolean, outputName: String?): String = when {
+        calibrated -> "Speaker delay: $ms ms" + (outputName?.let { " ($it)" } ?: "")
+        ms > 0 -> "Speaker delay: ~$ms ms (estimated, not calibrated)"
+        else -> "Speaker delay: not measured yet"
+    }
+
     fun nextLabel(next: Track?, secondsToNext: Double?): String {
         next ?: return ""
         if (secondsToNext == null) return "Next: ${next.title}"

@@ -73,6 +73,13 @@ struct Engine::Impl {
   bool ramping = false;
   double rampFrom = 1.0, rampStartSrc = 0, rampEndSrc = 0;
   bool emptySent = false;
+  // latency-calibration clicks
+  std::atomic<double> clickBpm{0.0};
+  std::atomic<int> clickGen{0};
+  SpscQueue<int64_t, 256> clicks;
+  int clickGenSeen = 0;
+  int64_t nextClick = 0, clickAge = -1;
+  std::atomic<int64_t> framesOut{0};
   float mixBuf[kMaxBlock * 2];
   float voiceBuf[kMaxBlock * 2];
 
@@ -416,9 +423,45 @@ void Engine::setMasterGain(float g) { impl_->masterGain.store(std::max(0.0f, g))
 double Engine::positionSec() const { return impl_->position.load(); }
 double Engine::nextTransitionAtSec() const { return impl_->nextTransition.load(); }
 
+namespace {
+constexpr double kClickHz = 1000.0;
+constexpr double kClickSec = 0.02;
+constexpr float kClickLevel = 0.5f;
+}  // namespace
+
 void Engine::render(float* out, int frames) {
   Impl& m = *impl_;
   m.handleCommands();
+  const int64_t first = m.framesOut.load(std::memory_order_relaxed);
+  m.framesOut.store(first + frames, std::memory_order_release);
+  const double bpm = m.clickBpm.load();
+  if (bpm > 0) {
+    const int gen = m.clickGen.load();
+    if (gen != m.clickGenSeen) {
+      m.clickGenSeen = gen;
+      m.nextClick = first;
+      m.clickAge = -1;
+    }
+    const int64_t period = static_cast<int64_t>(std::llround(m.rate * 60.0 / bpm));
+    const int64_t len = static_cast<int64_t>(kClickSec * m.rate);
+    const float g = m.masterGain.load();
+    for (int i = 0; i < frames; ++i) {
+      const int64_t f = first + i;
+      if (f == m.nextClick) {
+        m.clicks.push(f);
+        m.clickAge = 0;
+        m.nextClick += period;
+      }
+      float s = 0;
+      if (m.clickAge >= 0 && m.clickAge < len) {
+        const double t = static_cast<double>(m.clickAge) / m.rate;
+        s = g * kClickLevel * static_cast<float>((1.0 - t / kClickSec) * std::sin(2 * M_PI * kClickHz * t));
+        ++m.clickAge;
+      }
+      out[2 * i] = out[2 * i + 1] = s;
+    }
+    return;
+  }
   if (m.paused.load()) {
     std::memset(out, 0, sizeof(float) * 2 * static_cast<size_t>(frames));
     return;
@@ -434,6 +477,29 @@ void Engine::render(float* out, int frames) {
     done += n;
   }
 }
+
+void Engine::startClicks(double bpm) {
+  int64_t f;
+  while (impl_->clicks.pop(f)) {
+  }
+  impl_->clickGen.fetch_add(1);
+  impl_->clickBpm.store(bpm);
+}
+
+void Engine::stopClicks() {
+  impl_->clickBpm.store(0.0);
+  int64_t f;
+  while (impl_->clicks.pop(f)) {
+  }
+}
+
+int Engine::clickFrames(int64_t* out, int max) {
+  int n = 0;
+  while (n < max && impl_->clicks.pop(out[n])) ++n;
+  return n;
+}
+
+int64_t Engine::framesRendered() const { return impl_->framesOut.load(std::memory_order_acquire); }
 
 bool Engine::pollEvent(EngineEvent& ev) {
   impl_->collectGarbage();

@@ -348,3 +348,30 @@ TEST(EngineBeatmix, beatmixDisallowedFades) {
   EXPECT_EQ(e.nextTransitionKind(), 1);
   EXPECT_NEAR(e.nextTransitionAtSec(), 31.0, 1e-9);
 }
+
+TEST(EngineClicks, clicksAreReportedAtTheirFrames) {
+  nd::Engine e(kRate, false);
+  e.playNow(dec(sine(440, -12, 40, kRate)), 0, cold(40), 1);
+  renderSec(e, 1.0);
+  const double posBefore = e.positionSec();
+  const int64_t start = e.framesRendered();
+  EXPECT_EQ(start, static_cast<int64_t>(kRate));
+  e.startClicks(120);
+  auto out = renderSec(e, 3.0);
+  int64_t frames[16];
+  const int n = e.clickFrames(frames, 16);
+  ASSERT_EQ(n, 6);
+  for (int i = 0; i < n; ++i) EXPECT_EQ(frames[i], start + i * 24000) << i;
+  // a click sounds at each reported frame, and the music is paused in between
+  for (int i = 0; i < n; ++i) {
+    const size_t f = static_cast<size_t>(frames[i] - start);
+    EXPECT_GT(rmsCh(out, 0, f / double(kRate), f / double(kRate) + 0.005), 0.05) << i;
+    EXPECT_LT(rmsCh(out, 0, f / double(kRate) + 0.1, f / double(kRate) + 0.45), 1e-6) << i;
+  }
+  EXPECT_NEAR(e.positionSec(), posBefore, 1e-9);
+  e.stopClicks();
+  out = renderSec(e, 0.5);
+  EXPECT_GT(rmsCh(out, 0, 0.1, 0.5), 0.05);  // music resumes
+  EXPECT_GT(e.positionSec(), posBefore + 0.4);
+  EXPECT_EQ(e.clickFrames(frames, 16), 0);
+}

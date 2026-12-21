@@ -8,6 +8,12 @@ import org.junit.Test
 class PartyUiLogicTest {
     private fun t(id: Long, year: Int?, title: String = "S$id") = Track(id, "u", title, "A", "Al", year, null, 0, 0, true)
 
+    @Test fun speakerDelayLabel() {
+        assertEquals("Speaker delay: 180 ms (JBL Flip 6)", PartyUiLogic.speakerDelayLabel(180, true, "JBL Flip 6"))
+        assertEquals("Speaker delay: ~40 ms (estimated, not calibrated)", PartyUiLogic.speakerDelayLabel(40, false, "Pixel"))
+        assertEquals("Speaker delay: not measured yet", PartyUiLogic.speakerDelayLabel(0, false, null))
+    }
+
     @Test fun nextLabelFormatsTime() {
         assertEquals("Next: Levitating in 1:05", PartyUiLogic.nextLabel(t(1, 2020, "Levitating"), 65.4))
         assertEquals("Next: Levitating in 0:09", PartyUiLogic.nextLabel(t(1, 2020, "Levitating"), 9.0))

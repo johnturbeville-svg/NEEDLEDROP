@@ -94,6 +94,25 @@ JNIEXPORT void JNICALL FN(nativeClearNext)(JNIEnv*, jclass, jlong h) { H(h)->eng
 JNIEXPORT void JNICALL FN(nativeSkip)(JNIEnv*, jclass, jlong h) { H(h)->engine.skip(); }
 JNIEXPORT void JNICALL FN(nativePause)(JNIEnv*, jclass, jlong h) { H(h)->engine.pause(); }
 JNIEXPORT void JNICALL FN(nativeResume)(JNIEnv*, jclass, jlong h) { H(h)->engine.resume(); }
+JNIEXPORT void JNICALL FN(nativeStartClicks)(JNIEnv*, jclass, jlong h, jdouble bpm) { H(h)->engine.startClicks(bpm); }
+JNIEXPORT void JNICALL FN(nativeStopClicks)(JNIEnv*, jclass, jlong h) { H(h)->engine.stopClicks(); }
+// Monotonic ns of each click rendered since nativeStartClicks (drains them); clicks rendered before the
+// stream's first callback can't be timed and are dropped.
+JNIEXPORT jlongArray JNICALL FN(nativeClickTimesNs)(JNIEnv* env, jclass, jlong h) {
+  int64_t frames[256];
+  const int n = H(h)->engine.clickFrames(frames, 256);
+  jlong out[256];
+  int m = 0;
+  for (int i = 0; i < n; ++i) {
+    const int64_t ns = H(h)->output.frameTimeNs(frames[i]);
+    if (ns >= 0) out[m++] = ns;
+  }
+  jlongArray arr = env->NewLongArray(m);
+  if (arr && m > 0) env->SetLongArrayRegion(arr, 0, m, out);
+  return arr;
+}
+JNIEXPORT jint JNICALL FN(nativeOutputLatencyMs)(JNIEnv*, jclass, jlong h) { return H(h)->output.latencyMillis(); }
+JNIEXPORT jint JNICALL FN(nativeOutputDeviceId)(JNIEnv*, jclass, jlong h) { return H(h)->output.deviceId(); }
 JNIEXPORT void JNICALL FN(nativeSetBeatmixAllowed)(JNIEnv*, jclass, jlong h, jboolean on) {
   H(h)->engine.setBeatmixAllowed(on);
 }
