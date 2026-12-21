@@ -49,12 +49,10 @@ Today the planner treats every 4th beat after the first detected beat as a bar l
 
 1. **Beat positions fed to `DownBeat`:** the tracker's actual beats (kept internally by the analysis), not ones regenerated from the fitted grid. The phase stored is then the grid beat nearest the first detected downbeat, mod 4.
 2. **Half/double-time pairs:** each song's bar is 4 of its own grid beats. The rule is that the incoming song's downbeat lands on an outgoing downbeat. With a 70-vs-140 BPM fold, an incoming bar then spans two outgoing bars, which is musically right.
-3. **Phrases:**
-   - The incoming entry on a phrase boundary matters most, because intros come in 8/16-bar blocks.
-   - The outgoing mix end on a phrase boundary is second.
-   - Partial fits are taken: whichever end fits gets its phrase boundary, and the other gets plain bar alignment.
+3. **Phrases** (corrected while planning):
+   - The incoming song enters on its first "one" after its leading silence, which is normally the start of its intro phrase. It never jumps ahead to a later phrase, because that would skip a whole intro phrase.
+   - The outgoing mix end moves to a phrase boundary when one is at most 32 beats earlier and leaves room for the same mix length. A 32-beat mix that ends on a phrase boundary also starts on one, so the incoming intro phrase lines up with an outgoing phrase.
    - Phrase preference never shortens the mix (32 beats stays 32).
-   - It may move the mix end earlier by at most one phrase (32 beats), never later than the outro allows.
 4. **Upgrade (v2→v3):** the new columns are nullable; NULL means "downbeat not analysed yet". Those songs are re-run through the normal full analysis (re-decoded), so the results match a fresh pass. The full-analysis queue picks up rows with a NULL downbeat after songs with no full analysis at all.
 5. **Beat display:** computed in Kotlin from the current song's stored grid and phase and the latency-corrected source position (the engine reports source time, so stretching doesn't matter). It follows whichever song is "current", which switches to the incoming song when the engine reports it started. No new engine accessors.
 
