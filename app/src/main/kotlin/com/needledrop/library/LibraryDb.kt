@@ -105,6 +105,7 @@ data class TrackRow(
     val id: Long, val uri: String, val relPath: String, val ext: String, val title: String, val artist: String,
     val album: String, val year: Int?, val genre: String?, val durationMs: Long, val dateAddedMs: Long,
     val present: Boolean, val mounted: Boolean,
+    val bpm: Double? = null, val keyTonic: Int? = null, val keyMinor: Boolean? = null,
 )
 
 @Dao
@@ -125,7 +126,10 @@ interface LibraryDao {
     @Query("DELETE FROM tracks WHERE sourceId = :sourceId") suspend fun deleteTracksOf(sourceId: Long)
     @Query(
         "SELECT t.id, t.uri, t.relPath, t.ext, t.title, t.artist, t.album, t.year, t.genre, t.durationMs, " +
-            "t.dateAddedMs, t.present, s.mounted FROM tracks t JOIN sources s ON s.id = t.sourceId",
+            "t.dateAddedMs, t.present, s.mounted, " +
+            "CASE WHEN m.failed = 0 AND m.bpm > 0 THEN m.bpm END AS bpm, " +
+            "CASE WHEN m.failed = 0 AND m.keyTonic >= 0 THEN m.keyTonic END AS keyTonic, m.keyMinor " +
+            "FROM tracks t JOIN sources s ON s.id = t.sourceId LEFT JOIN music_analysis m ON m.trackId = t.id",
     )
     fun trackRows(): Flow<List<TrackRow>>
 

@@ -321,6 +321,27 @@ class LibraryRepositoryTest {
     }
 
     @Test
+    fun tracksCarryTempoAndKeyAfterFullPass() = runTest {
+        val id = oneTrack()
+        repo.tracks().first().single().let { assertNull(it.bpm); assertNull(it.keyTonic) }
+        repo.analyzeNow(id)
+        repo.analyzeFullNow(id)
+        val t = repo.tracks().first().single()
+        assertEquals(124.0, t.bpm!!, 0.0)
+        assertEquals(9, t.keyTonic)
+        assertTrue(t.keyMinor)
+    }
+
+    @Test
+    fun noTempoOrKeyFoundStaysNull() = runTest {
+        val id = oneTrack()
+        repo.analyzeNow(id)
+        full = FullAnalysis(0.0, 0.0, 0.0, -1, false, emptyList(), FloatArray(400))
+        repo.analyzeFullNow(id)
+        repo.tracks().first().single().let { assertNull(it.bpm); assertNull(it.keyTonic) }
+    }
+
+    @Test
     fun fullPassSkipsUnmounted() = runTest {
         val id = oneTrack()
         repo.analyzeNow(id)

@@ -34,6 +34,7 @@ data class PartyUiState(
     val order: PlayOrder? = null,
     val volume: VolumeSettings = VolumeSettings.DEFAULT,
     val partyBoost: Boolean = false,
+    val beatmix: Boolean = true,
     val dndOn: Boolean = false,
 )
 
@@ -64,7 +65,7 @@ class PartyController(
     private val queue = PartyQueue({ tracks }, { playlists }, Random.Default)
     private val player by lazy { PartyPlayer(engine, LibraryTrackAccess(library, files), queue, settings) }
 
-    private val _state = MutableStateFlow(PartyUiState(volume = settings.volume, partyBoost = settings.partyBoost))
+    private val _state = MutableStateFlow(PartyUiState(volume = settings.volume, partyBoost = settings.partyBoost, beatmix = settings.beatmix))
     val state: StateFlow<PartyUiState> = _state
 
     private val focusRequest = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
@@ -123,6 +124,7 @@ class PartyController(
             order = queue.order,
             volume = settings.volume,
             partyBoost = settings.partyBoost,
+            beatmix = settings.beatmix,
             dndOn = dnd.enabled.value,
         )
         val active = _state.value.active
@@ -189,6 +191,7 @@ class PartyController(
     fun setVolumeSteps(steps: Int) = scope.launch { player.setVolume(settings.volume.withSteps(steps)); publish() }
     fun setVolumeCap(capPercent: Int?) = scope.launch { player.setVolume(settings.volume.withCap(capPercent)); publish() }
     fun setPartyBoost(on: Boolean) = scope.launch { player.setPartyBoost(on); publish() }
+    fun setBeatmix(on: Boolean) = scope.launch { player.setBeatmix(on); publish() }
     fun playNext(t: Track) = scope.launch { queue.playNext(t); publish() }
     fun move(from: Int, to: Int) = scope.launch { queue.move(from, to); publish() }
     fun remove(i: Int) = scope.launch { queue.remove(i); publish() }

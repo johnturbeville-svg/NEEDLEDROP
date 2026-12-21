@@ -30,17 +30,23 @@ std::string str(JNIEnv* env, jstring s) {
   return out;
 }
 
-nd::EdgeAnalysis edges(JNIEnv* env, jdoubleArray a) {
-  nd::EdgeAnalysis e;
-  if (env->GetArrayLength(a) < 5) return e;
-  double v[5];
-  env->GetDoubleArrayRegion(a, 0, 5, v);
-  e.durationSec = v[0];
-  e.leadingSilenceSec = v[1];
-  e.endOfAudioSec = v[2];
-  e.fadeStartSec = v[3];
-  e.outro = v[4] != 0.0 ? nd::Outro::Cold : nd::Outro::Fade;
-  return e;
+// Layout (Edges.toArray): duration, leadingSilence, endOfAudio, fadeStart, cold, [bpm, firstBeat, steadiness, hasGrid].
+nd::TrackTiming timing(JNIEnv* env, jdoubleArray a) {
+  nd::TrackTiming t;
+  const jsize n = env->GetArrayLength(a);
+  if (n < 5) return t;
+  double v[9] = {};
+  env->GetDoubleArrayRegion(a, 0, n >= 9 ? 9 : 5, v);
+  t.edges.durationSec = v[0];
+  t.edges.leadingSilenceSec = v[1];
+  t.edges.endOfAudioSec = v[2];
+  t.edges.fadeStartSec = v[3];
+  t.edges.outro = v[4] != 0.0 ? nd::Outro::Cold : nd::Outro::Fade;
+  t.grid.bpm = v[5];
+  t.grid.firstBeatSec = v[6];
+  t.grid.steadiness = v[7];
+  t.hasGrid = n >= 9 && v[8] != 0.0 && v[5] > 0.0;
+  return t;
 }
 
 // Takes ownership of fd (closes it); returns nullptr if it can't be decoded.
@@ -72,7 +78,7 @@ JNIEXPORT jboolean JNICALL FN(nativePlayNow)(JNIEnv* env, jclass, jlong h, jint 
                                              jdoubleArray e, jlong token) {
   auto d = openOwned(fd, str(env, ext));
   const bool ok = d != nullptr;
-  H(h)->engine.playNow(std::move(d), gainDb, edges(env, e), token);
+  H(h)->engine.playNow(std::move(d), gainDb, timing(env, e), token);
   return ok;
 }
 
@@ -80,7 +86,7 @@ JNIEXPORT jboolean JNICALL FN(nativeSetNext)(JNIEnv* env, jclass, jlong h, jint 
                                              jdoubleArray e, jlong token) {
   auto d = openOwned(fd, str(env, ext));
   const bool ok = d != nullptr;
-  H(h)->engine.setNext(std::move(d), gainDb, edges(env, e), token);
+  H(h)->engine.setNext(std::move(d), gainDb, timing(env, e), token);
   return ok;
 }
 
@@ -88,6 +94,10 @@ JNIEXPORT void JNICALL FN(nativeClearNext)(JNIEnv*, jclass, jlong h) { H(h)->eng
 JNIEXPORT void JNICALL FN(nativeSkip)(JNIEnv*, jclass, jlong h) { H(h)->engine.skip(); }
 JNIEXPORT void JNICALL FN(nativePause)(JNIEnv*, jclass, jlong h) { H(h)->engine.pause(); }
 JNIEXPORT void JNICALL FN(nativeResume)(JNIEnv*, jclass, jlong h) { H(h)->engine.resume(); }
+JNIEXPORT void JNICALL FN(nativeSetBeatmixAllowed)(JNIEnv*, jclass, jlong h, jboolean on) {
+  H(h)->engine.setBeatmixAllowed(on);
+}
+JNIEXPORT jint JNICALL FN(nativeNextTransitionKind)(JNIEnv*, jclass, jlong h) { return H(h)->engine.nextTransitionKind(); }
 JNIEXPORT void JNICALL FN(nativeSetMasterGain)(JNIEnv*, jclass, jlong h, jfloat g) { H(h)->engine.setMasterGain(g); }
 JNIEXPORT jdouble JNICALL FN(nativePositionSec)(JNIEnv*, jclass, jlong h) { return H(h)->engine.positionSec(); }
 JNIEXPORT jdouble JNICALL FN(nativeNextTransitionAtSec)(JNIEnv*, jclass, jlong h) {

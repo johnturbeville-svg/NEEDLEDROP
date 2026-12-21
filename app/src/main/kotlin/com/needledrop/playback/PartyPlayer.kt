@@ -9,11 +9,14 @@ import com.needledrop.domain.engine.EngineApi
 import com.needledrop.domain.engine.EngineEvent
 import com.needledrop.engine.NativeEngine
 import com.needledrop.library.AnalysisEntity
+import com.needledrop.library.MusicAnalysisEntity
 
 /** What the player needs from the library. */
 interface TrackAccess {
     suspend fun analysisFor(trackId: Long): AnalysisEntity?
     suspend fun analyzeNow(trackId: Long): AnalysisEntity?
+    /** Full-pass result (beats, key...), or null if that pass hasn't reached this song yet. */
+    suspend fun musicFor(trackId: Long): MusicAnalysisEntity?
     /** Detached fd (ownership passes to the engine), or null if the file can't be opened. */
     suspend fun openFd(track: Track): Int?
     suspend fun extOf(trackId: Long): String?
@@ -24,6 +27,7 @@ interface TrackAccess {
 interface SettingsStore {
     var partyBoost: Boolean
     var volume: VolumeSettings
+    var beatmix: Boolean
 }
 
 /**
@@ -50,6 +54,7 @@ class PartyPlayer(
 
     init {
         queue.addListener { queueDirty = true }
+        engine.setBeatmixAllowed(settings.beatmix)
     }
 
     private data class Prepared(val fd: Int, val ext: String, val gainDb: Double, val edges: Edges)
@@ -63,7 +68,9 @@ class PartyPlayer(
             queue.discardAll(access.unreachableTracksWith(t))
             return null
         }
-        val edges = Edges(a.durationSec, a.leadingSilenceSec, a.endOfAudioSec, a.fadeStartSec, a.coldEnding)
+        val m = access.musicFor(t.id)?.takeIf { !it.failed && it.bpm > 0 }
+        val edges = Edges(a.durationSec, a.leadingSilenceSec, a.endOfAudioSec, a.fadeStartSec, a.coldEnding,
+            bpm = m?.bpm ?: 0.0, firstBeatSec = m?.firstBeatSec ?: 0.0, steadiness = m?.steadiness ?: 0.0, hasGrid = m != null)
         return Prepared(fd, ext, computeGainDb(a.integratedLufs, targetLufs()), edges)
     }
 
@@ -162,6 +169,13 @@ class PartyPlayer(
     /** Re-applies the loudness target to songs loaded from now on (current song keeps its gain). */
     suspend fun setPartyBoost(on: Boolean) {
         settings.partyBoost = on
+        if (preloadedId != null) { engine.clearNext(); preloaded = null; preloadNext() }
+    }
+
+    /** Beatmix on/off; the already-loaded next song is re-planned with the new setting. */
+    suspend fun setBeatmix(on: Boolean) {
+        settings.beatmix = on
+        engine.setBeatmixAllowed(on)
         if (preloadedId != null) { engine.clearNext(); preloaded = null; preloadNext() }
     }
 

@@ -1,23 +1,30 @@
 package com.needledrop.domain.engine
 
-/** Mirrors nd::EdgeAnalysis. All times in seconds. */
+/** Mirrors nd::TrackTiming (edges plus the beat grid from the full pass). All times in seconds. */
 data class Edges(
     val durationSec: Double,
     val leadingSilenceSec: Double,
     val endOfAudioSec: Double,
     val fadeStartSec: Double,
     val coldEnding: Boolean,
+    val bpm: Double = 0.0,
+    val firstBeatSec: Double = 0.0,
+    val steadiness: Double = 0.0,
+    /** False until the full analysis pass found a tempo: the engine then never beatmixes this song. */
+    val hasGrid: Boolean = false,
 ) {
     init {
-        listOf(durationSec, leadingSilenceSec, endOfAudioSec, fadeStartSec).forEach {
+        listOf(durationSec, leadingSilenceSec, endOfAudioSec, fadeStartSec, bpm, firstBeatSec, steadiness).forEach {
             require(it.isFinite() && it >= 0.0) { "Edge times must be finite and >= 0: $this" }
         }
     }
 
-    fun toArray() = doubleArrayOf(durationSec, leadingSilenceSec, endOfAudioSec, fadeStartSec, if (coldEnding) 1.0 else 0.0)
+    /** Layout: [fromArray]'s five values, then bpm, firstBeat, steadiness, hasGrid(1/0). */
+    fun toArray() = doubleArrayOf(durationSec, leadingSilenceSec, endOfAudioSec, fadeStartSec, if (coldEnding) 1.0 else 0.0,
+        bpm, firstBeatSec, steadiness, if (hasGrid) 1.0 else 0.0)
 
     companion object {
-        /** Layout: duration, leadingSilence, endOfAudio, fadeStart, cold(1)/fade(0). */
+        /** Layout: duration, leadingSilence, endOfAudio, fadeStart, cold(1)/fade(0). No grid. */
         fun fromArray(a: DoubleArray, offset: Int = 0) =
             Edges(a[offset], a[offset + 1], a[offset + 2], a[offset + 3], a[offset + 4] != 0.0)
     }
@@ -86,6 +93,10 @@ interface EngineApi {
     fun pause()
     fun resume()
     fun setMasterGain(linear: Float)
+    /** Applies to transitions planned from now on. */
+    fun setBeatmixAllowed(on: Boolean)
+    /** 0 cold, 1 fade, 2 beatmix; -1 when no next song is loaded. */
+    fun nextTransitionKind(): Int
     fun positionSec(): Double
     fun nextTransitionAtSec(): Double
     fun pollEvents(): List<EngineEvent>

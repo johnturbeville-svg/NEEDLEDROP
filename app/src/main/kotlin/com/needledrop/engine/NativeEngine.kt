@@ -36,6 +36,8 @@ class NativeEngine : EngineApi {
     override fun setMasterGain(linear: Float) = nativeSetMasterGain(handle, linear)
     override fun positionSec(): Double = nativePositionSec(handle)
     override fun nextTransitionAtSec(): Double = nativeNextTransitionAtSec(handle)
+    override fun setBeatmixAllowed(on: Boolean) = nativeSetBeatmixAllowed(handle, on)
+    override fun nextTransitionKind(): Int = nativeNextTransitionKind(handle)
 
     override fun pollEvents(): List<EngineEvent> {
         val raw = nativePollEvents(handle)
@@ -74,6 +76,8 @@ class NativeEngine : EngineApi {
         @JvmStatic private external fun nativeSetMasterGain(h: Long, g: Float)
         @JvmStatic private external fun nativePositionSec(h: Long): Double
         @JvmStatic private external fun nativeNextTransitionAtSec(h: Long): Double
+        @JvmStatic private external fun nativeSetBeatmixAllowed(h: Long, on: Boolean)
+        @JvmStatic private external fun nativeNextTransitionKind(h: Long): Int
         @JvmStatic private external fun nativePollEvents(h: Long): LongArray
         @JvmStatic private external fun nativeAnalyzeFast(fd: Int, ext: String): DoubleArray?
         @JvmStatic private external fun nativeAnalyzeFull(fd: Int, ext: String): DoubleArray?
