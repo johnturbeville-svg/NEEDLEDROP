@@ -1,6 +1,9 @@
 package com.needledrop.ui
 
+import com.needledrop.domain.MusicNotation
 import com.needledrop.domain.Track
+import com.needledrop.domain.engine.Chord
+import com.needledrop.playback.NowPlayingMusic
 import com.needledrop.domain.VolumeSettings
 import kotlin.math.roundToInt
 
@@ -15,11 +18,33 @@ object PartyUiLogic {
         else -> "Speaker delay: not measured yet"
     }
 
-    fun nextLabel(next: Track?, secondsToNext: Double?): String {
+    /** [kind] is the engine's planned transition: 2 = beatmix (0 cold / 1 fade / -1 unknown read as "Next"). */
+    fun nextLabel(next: Track?, secondsToNext: Double?, kind: Int = -1): String {
         next ?: return ""
-        if (secondsToNext == null) return "Next: ${next.title}"
+        val head = if (kind == 2) "Beatmix into ${next.title}" else "Next: ${next.title}"
+        if (secondsToNext == null) return head
         val s = secondsToNext.roundToInt()
-        return "Next: ${next.title} in ${s / 60}:${"%02d".format(s % 60)}"
+        return "$head in ${s / 60}:${"%02d".format(s % 60)}"
+    }
+
+    /** The chord sounding at [sec] (chords sorted by start); null before the first. */
+    fun chordAt(chords: List<Chord>, sec: Double): Chord? {
+        var lo = 0
+        var hi = chords.size - 1
+        var found: Chord? = null
+        while (lo <= hi) {
+            val mid = (lo + hi) ushr 1
+            if (chords[mid].startSec <= sec) { found = chords[mid]; lo = mid + 1 } else hi = mid - 1
+        }
+        return found
+    }
+
+    /** "Key A minor / 8A   BPM 124   Chord ≈ Am" (dashes for anything not analysed yet). */
+    fun musicInfo(m: NowPlayingMusic?, positionSec: Double): String {
+        val chord = m?.let { chordAt(it.chords, positionSec) }
+        return "Key ${MusicNotation.keyLabel(m?.keyTonic, m?.keyMinor == true)}   " +
+            "BPM ${MusicNotation.bpmLabel(m?.bpm)}   " +
+            "Chord ${chord?.let { MusicNotation.chordLabel(it.root, it.minor) } ?: "≈ ${MusicNotation.NONE}"}"
     }
 
     fun volumeLabel(v: VolumeSettings): String =
@@ -34,7 +59,4 @@ object PartyUiLogic {
 
     fun dndAction(hasAccess: Boolean, currentlyOn: Boolean): DndAction =
         if (hasAccess || currentlyOn) DndAction.Toggle else DndAction.OpenSettings
-
-    /** Key/BPM/chord arrive in Plan 2. */
-    fun musicInfoPlaceholder() = "Key —   BPM —   Chord —"
 }

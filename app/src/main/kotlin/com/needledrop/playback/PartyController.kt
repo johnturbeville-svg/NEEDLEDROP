@@ -10,6 +10,7 @@ import com.needledrop.domain.PartyQueue
 import com.needledrop.domain.PlayOrder
 import com.needledrop.domain.Track
 import com.needledrop.domain.VolumeSettings
+import com.needledrop.domain.engine.Chord
 import com.needledrop.engine.NativeEngine
 import com.needledrop.library.FileAccess
 import com.needledrop.library.LibraryRepository
@@ -26,6 +27,16 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import java.util.concurrent.Executors
 import kotlin.random.Random
+
+/** Full-pass results for the song playing now (UI form of MusicAnalysisEntity). */
+class NowPlayingMusic(
+    val trackId: Long,
+    val bpm: Double?,
+    val keyTonic: Int?,
+    val keyMinor: Boolean,
+    val chords: List<Chord>,
+    val waveform: FloatArray,
+)
 
 data class PartyUiState(
     val current: Track? = null,
@@ -46,6 +57,10 @@ data class PartyUiState(
     val latencyCalibrated: Boolean = false,
     /** Product name of the audio output, when the output is open. */
     val outputName: String? = null,
+    /** Key/BPM/chords/waveform of the current song; null until its full analysis exists. */
+    val music: NowPlayingMusic? = null,
+    /** Planned transition into [next]: 0 cold, 1 fade, 2 beatmix, -1 none. */
+    val nextKind: Int = -1,
 )
 
 /**
@@ -173,7 +188,22 @@ class PartyController(
         if (engineCreated) engine.pause()
     }
 
-    private fun publish() {
+    private var musicFor: Long = -1
+    private var music: NowPlayingMusic? = null
+
+    private suspend fun currentMusic(): NowPlayingMusic? {
+        val id = queue.current?.id ?: return null
+        if (id != musicFor) {
+            musicFor = id
+            music = library.musicFor(id)?.takeUnless { it.failed }?.let {
+                NowPlayingMusic(id, it.bpm.takeIf { b -> b > 0 }, it.keyTonic.takeIf { k -> k in 0..11 }, it.keyMinor,
+                    it.chordList(), it.waveformValues())
+            }
+        }
+        return music
+    }
+
+    private suspend fun publish() {
         val pos = if (_state.value.active) engine.positionSec() else 0.0
         val nt = if (_state.value.active) engine.nextTransitionAtSec() else -1.0
         val lat = _state.value.displayLatencyMs
@@ -191,6 +221,8 @@ class PartyController(
             partyBoost = settings.partyBoost,
             beatmix = settings.beatmix,
             dndOn = dnd.enabled.value,
+            music = currentMusic(),
+            nextKind = if (_state.value.active) engine.nextTransitionKind() else -1,
         )
         val active = _state.value.active
         if (wasActive && !active) partyOver()

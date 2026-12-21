@@ -2,6 +2,24 @@ package com.needledrop.domain
 
 /** Key / tempo notation shared by song choice and display. */
 object MusicNotation {
+    /** Sharps only (DJ software convention). */
+    val NOTE_NAMES = listOf("C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B")
+    const val NONE = "—"
+
+    fun camelot(tonic: Int, minor: Boolean): String = "${camelotNumber(tonic, minor)}${if (minor) "A" else "B"}"
+
+    /** "A minor / 8A"; "—" when unknown. */
+    fun keyLabel(tonic: Int?, minor: Boolean): String {
+        if (tonic == null || tonic !in 0..11) return NONE
+        return "${NOTE_NAMES[tonic]} ${if (minor) "minor" else "major"} / ${camelot(tonic, minor)}"
+    }
+
+    /** Chords are estimates, so always "≈": "≈ F#m", or "≈ —" for no chord. */
+    fun chordLabel(root: Int, minor: Boolean): String =
+        if (root !in 0..11) "≈ $NONE" else "≈ ${NOTE_NAMES[root]}${if (minor) "m" else ""}"
+
+    fun bpmLabel(bpm: Double?): String = if (bpm == null || bpm <= 0) NONE else Math.round(bpm).toString()
+
     /** Camelot wheel number 1..12 for a key (pitch class 0..11, C = 0). C major = 8B, A minor = 8A. */
     fun camelotNumber(tonic: Int, minor: Boolean): Int {
         val major = if (minor) (tonic + 3) % 12 else tonic  // relative major shares the number
