@@ -1,3 +1,6 @@
+// Media3's session player API (SimpleBasePlayer etc.) is marked unstable; we opt in for this file.
+@file:OptIn(UnstableApi::class)
+
 package com.needledrop.playback
 
 import android.content.BroadcastReceiver
@@ -6,10 +9,12 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.media.AudioManager
 import android.os.Looper
+import androidx.annotation.OptIn
 import androidx.core.content.ContextCompat
 import androidx.media3.common.DeviceInfo
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
+import androidx.media3.common.util.UnstableApi
 import androidx.media3.common.Player
 import androidx.media3.common.SimpleBasePlayer
 import androidx.media3.session.MediaSession
