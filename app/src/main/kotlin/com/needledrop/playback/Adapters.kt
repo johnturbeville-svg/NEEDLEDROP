@@ -1,6 +1,7 @@
 package com.needledrop.playback
 
 import android.content.Context
+import com.needledrop.domain.AutoPick
 import com.needledrop.domain.Track
 import com.needledrop.domain.VolumeSettings
 import com.needledrop.engine.NativeEngine
@@ -41,6 +42,11 @@ class PrefsSettingsStore(context: Context) : SettingsStore {
             return VolumeSettings(steps, prefs.getInt("volLevel", d.level).coerceIn(0, steps), cap)
         }
         set(v) = prefs.edit().putInt("volSteps", v.steps).putInt("volLevel", v.level).putInt("volCap", v.capPercent ?: -1).apply()
+
+    override var minSongSec: Int
+        get() = prefs.getInt("minSongSec", AutoPick.DEFAULT_MIN_SONG_SEC).takeIf { it in AutoPick.MIN_SONG_CHOICES }
+            ?: AutoPick.DEFAULT_MIN_SONG_SEC
+        set(v) = prefs.edit().putInt("minSongSec", v).apply()
 
     var onboarded: Boolean
         get() = prefs.getBoolean("onboarded", false)

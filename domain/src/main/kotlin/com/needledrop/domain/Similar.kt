@@ -10,8 +10,8 @@ import kotlin.random.Random
 object Similar {
     private const val YEAR_WINDOW = 5
 
-    fun pick(last: Track, library: List<Track>, played: Set<Long>, random: Random): Track? {
-        val unplayed = library.filter { it.available && it.id != last.id && it.id !in played }
+    fun pick(last: Track, library: List<Track>, played: Set<Long>, random: Random, minSongMs: Long = 0): Track? {
+        val unplayed = library.filter { it.available && it.id != last.id && it.id !in played && AutoPick.eligible(it, minSongMs) }
         if (unplayed.isEmpty()) return null
         val pool = unplayed.filter { it.artist != last.artist }.ifEmpty { unplayed }
         fun sameGenre(t: Track) = last.genre != null && t.genre.equals(last.genre, ignoreCase = true)

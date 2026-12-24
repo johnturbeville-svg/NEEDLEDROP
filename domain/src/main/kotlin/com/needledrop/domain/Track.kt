@@ -16,6 +16,8 @@ data class Track(
     /** Pitch class 0..11 (C = 0); null when unknown. */
     val keyTonic: Int? = null,
     val keyMinor: Boolean = false,
+    /** A set recording Needledrop made: playable by hand, never chosen automatically. */
+    val isRecording: Boolean = false,
 )
 
 object TrackDefaults {

@@ -30,6 +30,8 @@ interface SettingsStore {
     var partyBoost: Boolean
     var volume: VolumeSettings
     var beatmix: Boolean
+    /** Automatic play skips songs shorter than this many seconds (0 = off). */
+    var minSongSec: Int
 }
 
 internal fun SettingsStore.targetLufs() = if (partyBoost) PartyPlayer.PARTY_BOOST_LUFS else PartyPlayer.BALANCED_LUFS

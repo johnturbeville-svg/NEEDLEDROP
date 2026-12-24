@@ -21,6 +21,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import com.needledrop.domain.AutoPick
 import com.needledrop.domain.VolumeSettings
 import com.needledrop.library.PlaylistSummary
 import com.needledrop.library.SourceEntity
@@ -48,6 +49,8 @@ fun SettingsScreen(
     onCalibrate: () -> Unit = {},
     beatmix: Boolean = true,
     onBeatmix: (Boolean) -> Unit = {},
+    minSongSec: Int = AutoPick.DEFAULT_MIN_SONG_SEC,
+    onMinSongSec: (Int) -> Unit = {},
 ) {
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -68,6 +71,15 @@ fun SettingsScreen(
             FilterChip(!beatmix, { onBeatmix(false) }, label = { Text("Fades only") })
         }
         Text("Smart beatmixes steady-beat songs with close tempos and fades everything else.", style = MaterialTheme.typography.bodySmall)
+        HorizontalDivider()
+        Text("Skip songs shorter than")
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            AutoPick.MIN_SONG_CHOICES.forEach { sec ->
+                FilterChip(minSongSec == sec, { onMinSongSec(sec) }, label = { Text(if (sec == 0) "Off" else "$sec s") })
+            }
+        }
+        Text("Automatic play leaves out skits, intros and your set recordings. Songs you pick still play.",
+            style = MaterialTheme.typography.bodySmall)
         HorizontalDivider()
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {

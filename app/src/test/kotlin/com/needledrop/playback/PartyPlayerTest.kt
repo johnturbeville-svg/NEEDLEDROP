@@ -61,6 +61,7 @@ class FakeSettings(boost: Boolean = false, beatmix: Boolean = true) : SettingsSt
     override var partyBoost = boost
     override var beatmix = beatmix
     override var volume = VolumeSettings(100, 60, null)
+    override var minSongSec = 0
 }
 
 fun analysis(id: Long, lufs: Double = -20.0) = AnalysisEntity(id, failed = false, integratedLufs = lufs, durationSec = 200.0,

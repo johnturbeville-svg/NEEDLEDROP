@@ -5,6 +5,7 @@ import android.media.AudioAttributes
 import android.media.AudioFocusRequest
 import android.media.AudioManager
 import android.app.NotificationManager
+import com.needledrop.domain.AutoPick
 import com.needledrop.domain.LatencyCalibrator
 import com.needledrop.domain.PartyQueue
 import com.needledrop.domain.PlayOrder
@@ -53,6 +54,7 @@ data class PartyUiState(
     val volume: VolumeSettings = VolumeSettings.DEFAULT,
     val partyBoost: Boolean = false,
     val beatmix: Boolean = true,
+    val minSongSec: Int = AutoPick.DEFAULT_MIN_SONG_SEC,
     val dndOn: Boolean = false,
     /** Where the listener is in the current song: engine position minus the speaker delay. */
     val displayPositionSec: Double = 0.0,
@@ -96,7 +98,7 @@ class PartyController(
     private val latencyStore = OutputLatencyStore(context)
     @Volatile private var calibrating = false
     private var outputDevice: Pair<Int, android.media.AudioDeviceInfo?> = 0 to null
-    private val queue = PartyQueue({ tracks }, { playlists }, Random.Default)
+    private val queue = PartyQueue({ tracks }, { playlists }, Random.Default, minSongMs = { settings.minSongSec * 1000L })
     private val player by lazy { PartyPlayer(engine, LibraryTrackAccess(library, files), queue, settings) }
     private val dj by lazy {
         DjSession(engine, LibraryTrackAccess(library, files), queue, settings, latencyMs = { _state.value.displayLatencyMs },
@@ -109,7 +111,8 @@ class PartyController(
     private val _dj = MutableStateFlow(DjUiState())
     val djState: StateFlow<DjUiState> = _dj
 
-    private val _state = MutableStateFlow(PartyUiState(volume = settings.volume, partyBoost = settings.partyBoost, beatmix = settings.beatmix))
+    private val _state = MutableStateFlow(PartyUiState(volume = settings.volume, partyBoost = settings.partyBoost, beatmix = settings.beatmix,
+        minSongSec = settings.minSongSec))
     val state: StateFlow<PartyUiState> = _state
 
     private val focusRequest = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
@@ -236,6 +239,7 @@ class PartyController(
             volume = settings.volume,
             partyBoost = settings.partyBoost,
             beatmix = settings.beatmix,
+            minSongSec = settings.minSongSec,
             dndOn = dnd.enabled.value,
             music = currentMusic(),
             nextKind = if (_state.value.active) engine.nextTransitionKind() else -1,
@@ -309,6 +313,7 @@ class PartyController(
     fun setVolumeCap(capPercent: Int?) = scope.launch { player.setVolume(settings.volume.withCap(capPercent)); publish() }
     fun setPartyBoost(on: Boolean) = scope.launch { player.setPartyBoost(on); publish() }
     fun setBeatmix(on: Boolean) = scope.launch { player.setBeatmix(on); publish() }
+    fun setMinSongSec(sec: Int) = scope.launch { settings.minSongSec = sec; publish() }
     fun playNext(t: Track) = scope.launch { queue.playNext(t); publish() }
     fun move(from: Int, to: Int) = scope.launch { queue.move(from, to); publish() }
     fun remove(i: Int) = scope.launch { queue.remove(i); publish() }

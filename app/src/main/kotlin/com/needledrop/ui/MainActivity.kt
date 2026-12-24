@@ -141,6 +141,8 @@ private fun App(vm: PartyViewModel) {
             onCalibrate = { screen = Screen.Calibrate },
             beatmix = s.beatmix,
             onBeatmix = { vm.party.setBeatmix(it) },
+            minSongSec = s.minSongSec,
+            onMinSongSec = { vm.party.setMinSongSec(it) },
         )
         return
     }

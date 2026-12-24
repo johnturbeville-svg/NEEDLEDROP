@@ -12,6 +12,17 @@ class PartyQueueTest {
     private val queue = PartyQueue({ lib }, { mapOf(1L to listOf(3L, 4L, 5L)) }, Random(42))
 
     @Test
+    fun handPickedShortSongStillPlays() {
+        val short = track(99, durationMs = 10_000)
+        lib = library(20) + short
+        val q = PartyQueue({ lib }, { emptyMap() }, Random(42), minSongMs = { 45_000 })
+        q.start(PlayOrder.ByDateAdded(newestFirst = false))
+        assertTrue(q.upNext.none { it.id == 99L })
+        q.playNext(short)
+        assertEquals(99L, q.peekNext()?.id)
+    }
+
+    @Test
     fun advanceFollowsOrder() {
         queue.start(PlayOrder.ByDateAdded(newestFirst = false))
         assertEquals(1L, queue.current?.id)

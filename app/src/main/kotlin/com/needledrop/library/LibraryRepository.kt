@@ -1,6 +1,7 @@
 package com.needledrop.library
 
 import androidx.room.withTransaction
+import com.needledrop.domain.AutoPick
 import com.needledrop.domain.M3u
 import com.needledrop.domain.Track
 import com.needledrop.domain.TrackDefaults
@@ -151,7 +152,8 @@ class LibraryRepository(
     fun tracks(): Flow<List<Track>> = dao.trackRows().map { rows ->
         rows.map {
             Track(it.id, it.uri, it.title, it.artist, it.album, it.year, it.genre, it.durationMs, it.dateAddedMs,
-                available = it.present && it.mounted, bpm = it.bpm, keyTonic = it.keyTonic, keyMinor = it.keyMinor == true)
+                available = it.present && it.mounted, bpm = it.bpm, keyTonic = it.keyTonic, keyMinor = it.keyMinor == true,
+                isRecording = AutoPick.isRecording(it.relPath))
         }
     }
 
