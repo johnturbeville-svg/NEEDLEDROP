@@ -1,5 +1,8 @@
 package com.needledrop.ui
 
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
@@ -57,5 +60,18 @@ class SeekWaveTest {
         rule.setContent { SeekWave(FloatArray(0), 0.0, 200.0, true, { to = it }) }
         rule.onNodeWithTag(Waveform.TAG).performSemanticsAction(SemanticsActions.SetProgress) { it(0.5f) }
         assertEquals(100.0, to, 0.01)
+    }
+
+    @Test
+    fun disablingMidDragLetsGo() {  // a mix starts under the finger: the bar must not freeze at the finger's spot
+        var enabled by mutableStateOf(true)
+        var to = -1.0
+        rule.setContent { SeekWave(peaks, 0.0, 200.0, enabled, { to = it }) }
+        rule.onNodeWithTag(Waveform.TAG).performTouchInput { down(centerLeft); moveTo(center) }
+        rule.onNodeWithText("1:40").assertExists()
+        enabled = false
+        rule.waitForIdle()
+        rule.onNodeWithText("0:00").assertExists()
+        assertEquals(-1.0, to, 0.0)
     }
 }

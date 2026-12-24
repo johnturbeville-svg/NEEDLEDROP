@@ -103,7 +103,8 @@ sealed interface EngineEvent {
 
 /** What the playback layer needs from the audio engine. NativeEngine implements it; tests fake it. */
 interface EngineApi {
-    fun playNow(fd: Int, ext: String, gainDb: Double, edges: Edges, token: Long): Boolean
+    /** [startSec] ≥ 0 starts the song there (a seek) instead of at edges.leadingSilenceSec; the edges still plan the mix. */
+    fun playNow(fd: Int, ext: String, gainDb: Double, edges: Edges, token: Long, startSec: Double = -1.0): Boolean
     fun setNext(fd: Int, ext: String, gainDb: Double, edges: Edges, token: Long): Boolean
     fun clearNext()
     fun skip()

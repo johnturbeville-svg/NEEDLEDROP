@@ -25,8 +25,8 @@ class NativeEngine : EngineApi, DjApi {
         }
     }
 
-    override fun playNow(fd: Int, ext: String, gainDb: Double, edges: Edges, token: Long) =
-        nativePlayNow(handle, fd, ext, gainDb, edges.toArray(), token)
+    override fun playNow(fd: Int, ext: String, gainDb: Double, edges: Edges, token: Long, startSec: Double) =
+        nativePlayNow(handle, fd, ext, gainDb, edges.toArray(), token, startSec)
 
     override fun setNext(fd: Int, ext: String, gainDb: Double, edges: Edges, token: Long) =
         nativeSetNext(handle, fd, ext, gainDb, edges.toArray(), token)
@@ -110,7 +110,7 @@ class NativeEngine : EngineApi, DjApi {
         @JvmStatic private external fun nativeDestroy(h: Long)
         @JvmStatic private external fun nativeStart(h: Long): Boolean
         @JvmStatic private external fun nativeStop(h: Long)
-        @JvmStatic private external fun nativePlayNow(h: Long, fd: Int, ext: String, gainDb: Double, edges: DoubleArray, token: Long): Boolean
+        @JvmStatic private external fun nativePlayNow(h: Long, fd: Int, ext: String, gainDb: Double, edges: DoubleArray, token: Long, startSec: Double): Boolean
         @JvmStatic private external fun nativeSetNext(h: Long, fd: Int, ext: String, gainDb: Double, edges: DoubleArray, token: Long): Boolean
         @JvmStatic private external fun nativeClearNext(h: Long)
         @JvmStatic private external fun nativeSkip(h: Long)

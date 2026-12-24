@@ -392,7 +392,7 @@ class PartyController(
     }
 
     fun skip() = scope.launch { if (!djActive()) player.skip(); publish() }
-    fun seek(sec: Double) = scope.launch { if (!djActive()) player.seek(sec); publish() }  // the decks own the music in DJ Mode
+    fun seek(sec: Double) = scope.launch { if (!djActive()) player.seek(sec, ::focusGranted); publish() }  // the decks own the music in DJ Mode
     /** Bluetooth speaker gone: silence at once, from the caller's thread, so nothing plays out of the phone. */
     fun becomingNoisy(): Job {
         if (_state.value.active) pauseNow()

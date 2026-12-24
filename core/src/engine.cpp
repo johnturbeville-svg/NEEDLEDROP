@@ -547,15 +547,15 @@ TrackTiming noGrid(const EdgeAnalysis& e) {
 }
 }  // namespace
 
-void Engine::playNow(std::unique_ptr<Decoder> d, double gainDb, const EdgeAnalysis& e, int64_t token) {
-  playNow(std::move(d), gainDb, noGrid(e), token);
+void Engine::playNow(std::unique_ptr<Decoder> d, double gainDb, const EdgeAnalysis& e, int64_t token, double startSec) {
+  playNow(std::move(d), gainDb, noGrid(e), token, startSec);
 }
 
 void Engine::setNext(std::unique_ptr<Decoder> d, double gainDb, const EdgeAnalysis& e, int64_t token) {
   setNext(std::move(d), gainDb, noGrid(e), token);
 }
 
-void Engine::playNow(std::unique_ptr<Decoder> d, double gainDb, const TrackTiming& t, int64_t token) {
+void Engine::playNow(std::unique_ptr<Decoder> d, double gainDb, const TrackTiming& t, int64_t token, double startSec) {
   impl_->collectGarbage();
   if (!d) {
     impl_->ctrlEvent(EngineEvent::TrackFailed, token);
@@ -567,7 +567,8 @@ void Engine::playNow(std::unique_ptr<Decoder> d, double gainDb, const TrackTimin
   impl_->ctrlNextToken = -1;
   impl_->ctrlNextKind = -1;
   impl_->nextTransition.store(-1.0);
-  impl_->send({Command::PlayNow, impl_->makeVoice(std::move(d), gainDb, t, token, t.edges.leadingSilenceSec)});
+  const double start = startSec >= 0 ? startSec : t.edges.leadingSilenceSec;
+  impl_->send({Command::PlayNow, impl_->makeVoice(std::move(d), gainDb, t, token, start)});
 }
 
 void Engine::setNext(std::unique_ptr<Decoder> d, double gainDb, const TrackTiming& t, int64_t token) {

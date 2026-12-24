@@ -20,6 +20,8 @@ interface TrackAccess {
     suspend fun musicFor(trackId: Long): MusicAnalysisEntity?
     /** Detached fd (ownership passes to the engine), or null if the file can't be opened. */
     suspend fun openFd(track: Track): Int?
+    /** Closes an fd from [openFd] that was never handed to the engine. */
+    fun closeFd(fd: Int)
     suspend fun extOf(trackId: Long): String?
     /** After [openFd] failed: ids of every song on the same source if that whole source is gone (e.g. USB unplugged). */
     suspend fun unreachableTracksWith(track: Track): Set<Long>
@@ -43,7 +45,8 @@ internal fun SettingsStore.targetLufs() = if (partyBoost) PartyPlayer.PARTY_BOOS
 
 /** A song ready for the engine. music is the full-pass result only when it found a tempo. */
 internal class Prepared(val fd: Int, val ext: String, val gainDb: Double, val edges: Edges,
-                        val analysis: AnalysisEntity, val music: MusicAnalysisEntity?, val cueOverride: Double? = null)
+                        val analysis: AnalysisEntity, val music: MusicAnalysisEntity?, val cueOverride: Double? = null,
+                        val startSec: Double? = null)
 
 /** Analyzes just in time and opens the file; null if it can't be played (a whole gone source is discarded). */
 internal suspend fun TrackAccess.prepare(t: Track, queue: PartyQueue, startSec: Double? = null, why: (String) -> Unit = {},
@@ -57,11 +60,12 @@ internal suspend fun TrackAccess.prepare(t: Track, queue: PartyQueue, startSec: 
     }
     val m = musicFor(t.id)?.takeIf { !it.failed && it.bpm > 0 }
     val cue = overrideFor(t.id)?.cueSec?.coerceIn(0.0, a.durationSec)  // a set cue is where the song starts
-    val seekTo = startSec?.coerceIn(0.0, maxOf(0.0, a.endOfAudioSec - 1.0))  // a seek wins, and never lands on the end
-    val edges = Edges(a.durationSec, seekTo ?: cue ?: a.leadingSilenceSec, a.endOfAudioSec, a.fadeStartSec, a.coldEnding,
+    val edges = Edges(a.durationSec, cue ?: a.leadingSilenceSec, a.endOfAudioSec, a.fadeStartSec, a.coldEnding,
         bpm = m?.bpm ?: 0.0, firstBeatSec = (m?.firstBeatSec ?: 0.0).coerceAtLeast(0.0), steadiness = m?.steadiness ?: 0.0, hasGrid = m != null,
         downbeatPhase = m?.downbeatPhase?.takeIf { it in 0..3 } ?: -1)
-    return Prepared(fd, ext, gainDb(a.integratedLufs), edges, a, m, cue)
+    // a seek starts elsewhere but keeps the edges, so the next mix still counts phrases from the song's start
+    val seekTo = startSec?.coerceIn(0.0, maxOf(0.0, a.endOfAudioSec - 1.0))
+    return Prepared(fd, ext, gainDb(a.integratedLufs), edges, a, m, cue, seekTo)
 }
 
 /**
@@ -112,11 +116,20 @@ class PartyPlayer(
     var problem: String? = null
         private set
 
+    private var starting = false
+
+    /** A second start while one is still opening its first song (a double tap) is ignored. */
     suspend fun start(order: PlayOrder) {
-        queue.start(order)
-        preloaded = null
-        playCurrent()
-        queueDirty = false
+        if (starting) return
+        starting = true
+        try {
+            queue.start(order)
+            preloaded = null
+            playCurrent()
+            queueDirty = false
+        } finally {
+            starting = false
+        }
     }
 
     /** Plays queue.current right away (fading out whatever is playing), skipping unplayable songs. */
@@ -145,7 +158,7 @@ class PartyPlayer(
     }
 
     private fun playNow(t: Track, p: Prepared) {
-        engine.playNow(p.fd, p.ext, p.gainDb, p.edges, t.id)
+        engine.playNow(p.fd, p.ext, p.gainDb, p.edges, t.id, p.startSec ?: -1.0)
         engine.setMasterGain(gainFor(settings.volume))
         if (state == State.PAUSED || engineStopped) engine.resume()
         engineStopped = false
@@ -158,13 +171,18 @@ class PartyPlayer(
     fun canSeek() = state != State.STOPPED && !lastCall && queue.current != null && !engine.mixing()
 
     /**
-     * Restarts the current song at [sec] (a 0.3 s blend), resuming if paused; false if refused or the song can't be
-     * opened (the queue stays put). The engine drops its next song on a play-now: NeedNext loads it again.
+     * Restarts the current song at [sec] (a 0.3 s blend), resuming if paused once [focus] grants the audio; false if
+     * refused or the song can't be opened (the queue stays put). The engine drops its next song on a play-now:
+     * NeedNext loads it again.
      */
-    suspend fun seek(sec: Double): Boolean {
-        if (!canSeek()) return false
+    suspend fun seek(sec: Double, focus: () -> Boolean = { true }): Boolean {
+        if (!canSeek() || (state == State.PAUSED && !focus())) return false
         val t = queue.current ?: return false
         val p = prepare(t, startSec = sec) ?: return false
+        if (queue.current?.id != t.id || !canSeek()) {  // the next song started while the file was opening
+            access.closeFd(p.fd)
+            return false
+        }
         preloaded = null
         playNow(t, p)
         return true

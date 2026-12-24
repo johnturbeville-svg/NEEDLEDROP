@@ -12,6 +12,8 @@ import com.needledrop.library.MusicAnalysisEntity
 import com.needledrop.library.Overrides
 import com.needledrop.library.TrackOverrideEntity
 import org.junit.Assert.assertFalse
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -19,7 +21,7 @@ import org.junit.Test
 import kotlin.random.Random
 
 class FakeEngine : EngineApi {
-    data class Load(val kind: String, val token: Long, val gainDb: Double, val edges: Edges)
+    data class Load(val kind: String, val token: Long, val gainDb: Double, val edges: Edges, val startSec: Double = -1.0)
     val loads = mutableListOf<Load>()
     val events = ArrayDeque<EngineEvent>()
     var cleared = 0
@@ -29,7 +31,7 @@ class FakeEngine : EngineApi {
     var beatmixAllowed: Boolean? = null
     override fun setBeatmixAllowed(on: Boolean) { beatmixAllowed = on }
     override fun nextTransitionKind() = -1
-    override fun playNow(fd: Int, ext: String, gainDb: Double, edges: Edges, token: Long) = true.also { loads += Load("now", token, gainDb, edges) }
+    override fun playNow(fd: Int, ext: String, gainDb: Double, edges: Edges, token: Long, startSec: Double) = true.also { loads += Load("now", token, gainDb, edges, startSec) }
     override fun setNext(fd: Int, ext: String, gainDb: Double, edges: Edges, token: Long) = true.also { loads += Load("next", token, gainDb, edges) }
     override fun clearNext() { cleared++ }
     override fun skip() { skipped++ }
@@ -64,8 +66,12 @@ class FakeAccess : TrackAccess {
     override suspend fun saveOverride(o: TrackOverrideEntity) { overrides[o.trackId] = o }
     override suspend fun clearOverride(trackId: Long) { overrides.remove(trackId) }
     override suspend fun analysisFor(trackId: Long) = analyses[trackId]
-    override suspend fun analyzeNow(trackId: Long): AnalysisEntity? { jitCalls += trackId; return jit[trackId]?.also { analyses[trackId] = it } }
-    override suspend fun openFd(track: Track): Int? { openCalls += track.id; return if (track.id in unopenable) null else 7 }
+    override suspend fun analyzeNow(trackId: Long): AnalysisEntity? { jitCalls += trackId; delay(jitDelayMs); return jit[trackId]?.also { analyses[trackId] = it } }
+    var onOpen: suspend (Track) -> Unit = {}
+    val closed = mutableListOf<Int>()
+    var jitDelayMs = 0L
+    override suspend fun openFd(track: Track): Int? { openCalls += track.id; onOpen(track); return if (track.id in unopenable) null else 7 }
+    override fun closeFd(fd: Int) { closed += fd }
     override suspend fun unreachableTracksWith(track: Track): Set<Long> = if (track.id in goneSource) goneSource else emptySet()
     override suspend fun extOf(trackId: Long) = "mp3"
     var zoom: suspend (Track) -> FloatArray? = { null }
@@ -425,14 +431,15 @@ class PartyPlayerTest {
     fun seekRestartsTheSongAtTheSpot() = runTest {
         player.start(PlayOrder.ByDateAdded(false))
         assertTrue(player.seek(90.0))
-        assertEquals(FakeEngine.Load("now", 1, 6.0, Edges(200.0, 90.0, 199.0, 190.0, false)), engine.loads.last())
+        // the edges stay as analysed: the next mix still counts its phrases from the song's real start
+        assertEquals(FakeEngine.Load("now", 1, 6.0, Edges(200.0, 0.5, 199.0, 190.0, false), 90.0), engine.loads.last())
     }
 
     @Test
     fun seekPastTheEndStopsOneSecondShort() = runTest {
         player.start(PlayOrder.ByDateAdded(false))
         player.seek(500.0)
-        assertEquals(198.0, engine.loads.last().edges.leadingSilenceSec, 0.0)
+        assertEquals(198.0, engine.loads.last().startSec, 0.0)
     }
 
     @Test
@@ -477,5 +484,41 @@ class PartyPlayerTest {
         access.analyses[1] = analysis(1).copy(durationSec = 215.0)  // the tag says 200 s
         player.start(PlayOrder.ByDateAdded(false))
         assertEquals(215.0, player.currentDurationSec!!, 0.0)
+    }
+
+    @Test
+    fun seekWhilePausedNeedsTheAudio() = runTest {  // e.g. a call, or the speaker just dropped out
+        player.start(PlayOrder.ByDateAdded(false))
+        player.pause()
+        assertFalse(player.seek(30.0) { false })
+        assertEquals(PartyPlayer.State.PAUSED, player.state)
+        assertEquals(1, engine.loads.size)
+    }
+
+    @Test
+    fun aSongChangeDuringASeekCancelsIt() = runTest {
+        player.start(PlayOrder.ByDateAdded(false))
+        engine.events += EngineEvent.NeedNext(1)
+        player.pump()
+        access.onOpen = {  // the next song starts while the seek is opening the file
+            access.onOpen = {}
+            engine.events += EngineEvent.TrackStarted(2)
+            player.pump()
+        }
+        assertFalse(player.seek(60.0))
+        assertEquals(2L, queue.current!!.id)
+        assertEquals("next", engine.loads.last().kind)
+        assertEquals(listOf(7), access.closed)
+    }
+
+    @Test
+    fun aSecondStartWhileStartingIsIgnored() = runTest {  // a double tap on Start the party
+        access.analyses.clear()
+        lib.forEach { access.jit[it.id] = analysis(it.id) }
+        access.jitDelayMs = 100
+        val a = launch { player.start(PlayOrder.ShuffleLibrary) }
+        val b = launch { player.start(PlayOrder.ShuffleLibrary) }
+        a.join(); b.join()
+        assertEquals(queue.current!!.id, engine.loads.single().token)
     }
 }

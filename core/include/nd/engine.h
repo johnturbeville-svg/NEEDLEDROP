@@ -45,12 +45,13 @@ class Engine {
   Engine(const Engine&) = delete;
   Engine& operator=(const Engine&) = delete;
 
-  void playNow(std::unique_ptr<Decoder> d, double gainDb, const TrackTiming& timing, int64_t token);
+  // startSec >= 0 starts there (a seek) instead of at the leading silence; timing still plans the next mix.
+  void playNow(std::unique_ptr<Decoder> d, double gainDb, const TrackTiming& timing, int64_t token, double startSec = -1.0);
   // Replaces any pending next. A null decoder emits TrackFailed(token) then NeedNext.
   // The transition (cold / fade / beatmix) is planned here from the current and next timings.
   void setNext(std::unique_ptr<Decoder> d, double gainDb, const TrackTiming& timing, int64_t token);
   // Plan 1 overloads: no beat information (never beatmix).
-  void playNow(std::unique_ptr<Decoder> d, double gainDb, const EdgeAnalysis& edges, int64_t token);
+  void playNow(std::unique_ptr<Decoder> d, double gainDb, const EdgeAnalysis& edges, int64_t token, double startSec = -1.0);
   void setNext(std::unique_ptr<Decoder> d, double gainDb, const EdgeAnalysis& edges, int64_t token);
   void setBeatmixAllowed(bool allowed);  // applies to transitions planned from now on
   void clearNext();

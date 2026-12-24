@@ -63,6 +63,7 @@ fun SeekWave(peaks: FloatArray, positionSec: Double, durationSec: Double, enable
              modifier: Modifier = Modifier) {
     var drag by remember { mutableStateOf<Float?>(null) }  // finger's place along the bar, 0..1, while touching
     val seek by rememberUpdatedState(onSeek)
+    val on by rememberUpdatedState(enabled)
     val dur = durationSec.coerceAtLeast(0.0)
     val shown = drag?.let { it * dur } ?: positionSec.coerceIn(0.0, dur)
     val bar = if (enabled) Modifier.pointerInput(dur) {
@@ -71,14 +72,18 @@ fun SeekWave(peaks: FloatArray, positionSec: Double, durationSec: Double, enable
             val frac = { x: Float -> (x / size.width).coerceIn(0f, 1f) }
             drag = frac(down.position.x)
             down.consume()
-            while (true) {
-                val change = awaitPointerEvent().changes.firstOrNull { it.id == down.id } ?: break
-                if (!change.pressed) break
-                drag = frac(change.position.x)
-                change.consume()
+            try {
+                while (true) {
+                    val change = awaitPointerEvent().changes.firstOrNull { it.id == down.id } ?: break
+                    if (!change.pressed) break
+                    drag = frac(change.position.x)
+                    change.consume()
+                }
+                // greyed out mid-drag (a mix or last call began): Compose sends a lift, which must not seek
+                if (on) drag?.let { seek(it * dur) }
+            } finally {
+                drag = null  // also when the song's length changes mid-drag and the gesture is cancelled
             }
-            drag?.let { seek(it * dur) }
-            drag = null
         }
     }.semantics { setProgress { seek(it.coerceIn(0f, 1f) * dur); true } } else Modifier.alpha(0.38f)
     Column(modifier.fillMaxWidth()) {

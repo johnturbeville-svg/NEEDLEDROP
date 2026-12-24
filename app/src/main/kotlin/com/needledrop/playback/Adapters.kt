@@ -16,6 +16,7 @@ class LibraryTrackAccess(private val repo: LibraryRepository, private val files:
     override suspend fun analyzeNow(trackId: Long) = repo.analyzeNow(trackId)
     override suspend fun musicFor(trackId: Long) = repo.musicFor(trackId)
     override suspend fun openFd(track: Track) = files.openFd(track.uri)
+    override fun closeFd(fd: Int) = android.os.ParcelFileDescriptor.adoptFd(fd).close()
     override suspend fun extOf(trackId: Long) = repo.extOf(trackId)
     override suspend fun unreachableTracksWith(track: Track) = repo.unreachableTracksWith(track.id)
     override suspend fun overrideFor(trackId: Long) = repo.overrideFor(trackId)

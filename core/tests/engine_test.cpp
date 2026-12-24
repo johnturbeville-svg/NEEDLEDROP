@@ -550,3 +550,10 @@ TEST(EngineTest, mixingWhileTheOutgoingSongIsAudible) {
   renderSec(e, 1.5);
   EXPECT_FALSE(e.mixing());
 }
+
+TEST(EngineTest, playNowStartsWhereToldAndKeepsTheEdges) {  // a seek: the edges still plan the next mix
+  nd::Engine e(kRate, false);
+  e.playNow(dec(sine(440, -12, 10, kRate)), 0, cold(10), 1, 5.0);
+  renderSec(e, 0.5);
+  EXPECT_NEAR(e.positionSec(), 5.5, 0.05);
+}
