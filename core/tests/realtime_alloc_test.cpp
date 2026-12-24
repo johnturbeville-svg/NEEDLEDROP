@@ -86,6 +86,29 @@ TEST(RealTime, stretchSpeedChangesDoNotAllocate) {
   }
 }
 
+// DJ decks change key lock, speed (pitch fader x bend) and loops on the audio thread.
+TEST(RealTime, keyLockAndLoopDoNotAllocate) {
+#ifndef ND_ALLOC_COUNTING
+  GTEST_SKIP() << "allocation counting needs the wrapped-malloc build";
+#endif
+  nd::Voice v(std::make_unique<VectorDecoder>(sine(440, -12, 30, kRate), kRate), kRate, 0, nd::EdgeAnalysis{}, 1, 0);
+  v.enableStretch();
+  v.enableHistory(20);
+  std::vector<float> buf(512 * 2);
+  long allocs = 0;
+  for (int i = 0; i < 2400; ++i) {
+    v.fill();
+    Counting c;
+    if (i % 300 == 50) v.setKeyLock((i / 300) % 2 == 1);
+    v.setSpeed(0.8064 + 0.4 * ((i % 200) / 199.0));
+    if (i % 400 == 100) v.setLoop(v.positionSec(), 2.0);
+    if (i % 400 == 300) v.clearLoop();
+    v.pull(buf.data(), 512);
+    allocs += c.count();
+  }
+  EXPECT_EQ(allocs, 0);
+}
+
 namespace {
 // A long 120 BPM click stream generated on the fly (no samples held), like a 3-hour DJ set.
 class LongDecoder : public nd::Decoder {
