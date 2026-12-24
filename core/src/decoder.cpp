@@ -10,7 +10,7 @@
 namespace nd {
 namespace {
 
-enum class Format { Mp3, Flac, Ogg, Wav, Unknown };
+enum class Format { Mp3, Flac, Ogg, Wav, Platform, Unknown };
 
 Format formatFor(std::string_view ext) {
   std::string e(ext);
@@ -20,6 +20,7 @@ Format formatFor(std::string_view ext) {
   if (e == "flac") return Format::Flac;
   if (e == "ogg" || e == "oga") return Format::Ogg;
   if (e == "wav" || e == "wave") return Format::Wav;
+  if (e == "m4a" || e == "aac" || e == "opus") return Format::Platform;
   return Format::Unknown;
 }
 
@@ -89,6 +90,7 @@ std::unique_ptr<Decoder> open(const std::string& path, Format f) {
     case Format::Flac: n = openFlac(path); break;
     case Format::Ogg: n = openOgg(path); break;
     case Format::Wav: n = openWav(path); break;
+    case Format::Platform:
     case Format::Unknown: return nullptr;
   }
   if (!n || n->channels() < 1 || n->sampleRate() <= 0) return nullptr;
@@ -101,6 +103,15 @@ std::unique_ptr<Decoder> openDecoderFd(int fd, std::string_view extension) {
   if (fd < 0) return nullptr;
   // Re-open through procfs so each decoder gets an independent file position.
   return open("/proc/self/fd/" + std::to_string(fd), formatFor(extension));
+}
+
+std::unique_ptr<Decoder> openDecoderFd(int fd, std::string_view extension, const PlatformOpener& platform) {
+  if (fd < 0) return nullptr;
+  const Format f = formatFor(extension);
+  if (f == Format::Platform) return platform ? platform(fd) : nullptr;
+  auto d = openDecoderFd(fd, extension);
+  if (!d && f == Format::Ogg && platform) return platform(fd);  // Opus saved as .ogg
+  return d;
 }
 
 std::unique_ptr<Decoder> openDecoderFile(const std::string& path) {

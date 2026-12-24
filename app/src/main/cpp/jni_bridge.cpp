@@ -13,6 +13,7 @@
 #include "nd/decoder.h"
 #include "nd/engine.h"
 #include "nd/gain.h"
+#include "media_decoder.h"
 #include "oboe_output.h"
 
 namespace nd { const char* version(); }
@@ -56,7 +57,7 @@ nd::TrackTiming timing(JNIEnv* env, jdoubleArray a) {
 
 // Takes ownership of fd (closes it); returns nullptr if it can't be decoded.
 std::unique_ptr<nd::Decoder> openOwned(int fd, const std::string& ext) {
-  auto d = nd::openDecoderFd(fd, ext);
+  auto d = nd::openDecoderFd(fd, ext, openMediaDecoder);
   if (fd >= 0) ::close(fd);
   return d;
 }

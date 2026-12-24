@@ -222,6 +222,6 @@ class LibraryRepository(
     }
 
     companion object {
-        val SUPPORTED = setOf("mp3", "flac", "ogg", "wav")
+        val SUPPORTED = setOf("mp3", "flac", "ogg", "wav", "m4a", "aac", "opus")
     }
 }

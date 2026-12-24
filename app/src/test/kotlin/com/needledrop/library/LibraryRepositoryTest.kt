@@ -84,6 +84,15 @@ class LibraryRepositoryTest {
     }
 
     @Test
+    fun scanPicksUpM4aAacAndOpus() = runTest {
+        repo.addSource(SRC, SourceKind.FOLDER, "Music")
+        for ((i, name) in listOf("a.m4a", "b.AAC", "c.opus", "d.mp4", "e.mp3").withIndex()) add(name, "fp-$i")
+        repo.rescan()
+        val names = repo.tracks().first().map { it.uri.substringAfterLast('/') }.toSet()
+        assertEquals(setOf("a.m4a", "b.AAC", "c.opus", "e.mp3"), names)
+    }
+
+    @Test
     fun laterAdditionsUseScanTime() = runTest {
         repo.addSource(SRC, SourceKind.FOLDER, "Music")
         add("a.mp3", "fp-a")
@@ -183,7 +192,7 @@ class LibraryRepositoryTest {
     fun unsupportedExtensionsIgnored() = runTest {
         repo.addSource(SRC, SourceKind.FOLDER, "Music")
         add("a.mp3", "fp-a")
-        add("b.aac", "fp-b")
+        add("b.wma", "fp-b")
         add("cover.jpg", "fp-c")
         add("c.OGG", "fp-d")
         add("d.wav", "fp-e")
