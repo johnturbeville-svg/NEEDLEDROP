@@ -132,6 +132,7 @@ class PartyPlayer(
                     queue.advance()
                     playCurrent()
                 }
+                is EngineEvent.DeckDone, is EngineEvent.DjEntered, is EngineEvent.DjExited -> Unit  // DjSession's
             }
         }
         if (queueDirty) {

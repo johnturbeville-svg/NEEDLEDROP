@@ -79,6 +79,12 @@ sealed interface EngineEvent {
     data class NeedNext(override val token: Long) : EngineEvent
     data class TrackFailed(override val token: Long) : EngineEvent
     data class QueueEmpty(override val token: Long) : EngineEvent
+    /** A DJ deck was cleared (played to its end, or live and then silent for 8 bars). */
+    data class DeckDone(override val token: Long) : EngineEvent
+    /** DJ Mode began; token = the song on deck A (-1 if none). */
+    data class DjEntered(override val token: Long) : EngineEvent
+    /** DJ Mode ended; token = the song the party carries on with (-1 if none). */
+    data class DjExited(override val token: Long) : EngineEvent
 
     companion object {
         /** Maps nd::EngineEvent::Type ordinals. */
@@ -87,6 +93,9 @@ sealed interface EngineEvent {
             1 -> NeedNext(token)
             2 -> TrackFailed(token)
             3 -> QueueEmpty(token)
+            4 -> DeckDone(token)
+            5 -> DjEntered(token)
+            6 -> DjExited(token)
             else -> null
         }
     }

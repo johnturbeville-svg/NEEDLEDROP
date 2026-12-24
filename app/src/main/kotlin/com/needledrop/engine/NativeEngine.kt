@@ -1,5 +1,7 @@
 package com.needledrop.engine
 
+import com.needledrop.domain.engine.DjApi
+import com.needledrop.domain.engine.DjStatus
 import com.needledrop.domain.engine.Edges
 import com.needledrop.domain.engine.EngineApi
 import com.needledrop.domain.engine.EngineEvent
@@ -10,7 +12,7 @@ import com.needledrop.domain.engine.FullAnalysis
  * JNI facade over the C++ audio core (core/) and its Oboe output.
  * File descriptors passed in are owned (and closed) by native code: pass ParcelFileDescriptor.detachFd().
  */
-class NativeEngine : EngineApi {
+class NativeEngine : EngineApi, DjApi {
     private var handle: Long = nativeCreate()
 
     fun start(): Boolean = nativeStart(handle)
@@ -49,6 +51,25 @@ class NativeEngine : EngineApi {
     /** AudioDeviceInfo id of the routed output; 0 if unknown. */
     fun outputDeviceId(): Int = nativeOutputDeviceId(handle)
 
+    override fun enterDj() = nativeEnterDj(handle)
+    override fun exitDj() = nativeExitDj(handle)
+    override fun djLoad(deck: Int, fd: Int, ext: String, gainDb: Double, edges: Edges, token: Long, startSec: Double) =
+        nativeDjLoad(handle, deck, fd, ext, gainDb, edges.toArray(), token, startSec)
+    override fun djPlay(deck: Int, on: Boolean) = nativeDjPlay(handle, deck, on)
+    override fun djSetFader(deck: Int, level: Float) = nativeDjSetFader(handle, deck, level)
+    override fun djSetCrossfader(x: Float) = nativeDjSetCrossfader(handle, x)
+    override fun djSetEq(deck: Int, low: Float, mid: Float, high: Float) = nativeDjSetEq(handle, deck, low, mid, high)
+    override fun djSetPitch(deck: Int, ratio: Double) = nativeDjSetPitch(handle, deck, ratio)
+    override fun djBend(deck: Int, dir: Int) = nativeDjBend(handle, deck, dir)
+    override fun djSetKeyLock(deck: Int, on: Boolean) = nativeDjSetKeyLock(handle, deck, on)
+    override fun djSetLoop(deck: Int, beats: Int) = nativeDjSetLoop(handle, deck, beats)
+    override fun djSync(deck: Int) = nativeDjSync(handle, deck)
+    override fun djStatus(): DjStatus = DjStatus.fromArray(nativeDjStatus(handle))
+    override fun startRecording() = nativeStartRecording(handle)
+    override fun stopRecording() = nativeStopRecording(handle)
+    override fun recordedFrames(maxFrames: Int): FloatArray = nativeRecordedFrames(handle, maxFrames)
+    override fun recordDroppedFrames(): Long = nativeRecordDroppedFrames(handle)
+
     override fun pollEvents(): List<EngineEvent> {
         val raw = nativePollEvents(handle)
         return (raw.indices step 2).mapNotNull { EngineEvent.fromNative(raw[it].toInt(), raw[it + 1]) }
@@ -66,6 +87,9 @@ class NativeEngine : EngineApi {
 
         /** Closes [fd]. Null if the file can't be decoded. */
         fun analyzeFull(fd: Int, ext: String): FullAnalysis? = nativeAnalyzeFull(fd, ext)?.let(FullAnalysis::fromArray)
+
+        /** Peak per 1/[pointsPerSec] s for the DJ deck's scrolling waveform. Takes ownership of [fd]. */
+        fun zoomWaveform(fd: Int, ext: String, pointsPerSec: Int): FloatArray? = nativeZoomWaveform(fd, ext, pointsPerSec)
 
         fun computeGainDb(lufs: Double, target: Double): Double = nativeComputeGainDb(lufs, target)
 
@@ -97,6 +121,24 @@ class NativeEngine : EngineApi {
         @JvmStatic private external fun nativeAnalyzeFast(fd: Int, ext: String): DoubleArray?
         @JvmStatic private external fun nativeAnalyzeFull(fd: Int, ext: String): DoubleArray?
         @JvmStatic private external fun nativeComputeGainDb(lufs: Double, target: Double): Double
+        @JvmStatic private external fun nativeEnterDj(h: Long)
+        @JvmStatic private external fun nativeExitDj(h: Long)
+        @JvmStatic private external fun nativeDjLoad(h: Long, deck: Int, fd: Int, ext: String, gainDb: Double, edges: DoubleArray, token: Long, startSec: Double): Boolean
+        @JvmStatic private external fun nativeDjPlay(h: Long, deck: Int, on: Boolean)
+        @JvmStatic private external fun nativeDjSetFader(h: Long, deck: Int, level: Float)
+        @JvmStatic private external fun nativeDjSetCrossfader(h: Long, x: Float)
+        @JvmStatic private external fun nativeDjSetEq(h: Long, deck: Int, low: Float, mid: Float, high: Float)
+        @JvmStatic private external fun nativeDjSetPitch(h: Long, deck: Int, ratio: Double)
+        @JvmStatic private external fun nativeDjBend(h: Long, deck: Int, dir: Int)
+        @JvmStatic private external fun nativeDjSetKeyLock(h: Long, deck: Int, on: Boolean)
+        @JvmStatic private external fun nativeDjSetLoop(h: Long, deck: Int, beats: Int)
+        @JvmStatic private external fun nativeDjSync(h: Long, deck: Int)
+        @JvmStatic private external fun nativeDjStatus(h: Long): DoubleArray
+        @JvmStatic private external fun nativeStartRecording(h: Long)
+        @JvmStatic private external fun nativeStopRecording(h: Long)
+        @JvmStatic private external fun nativeRecordedFrames(h: Long, maxFrames: Int): FloatArray
+        @JvmStatic private external fun nativeRecordDroppedFrames(h: Long): Long
+        @JvmStatic private external fun nativeZoomWaveform(fd: Int, ext: String, pointsPerSec: Int): FloatArray?
         @JvmStatic private external fun nativeVolumeStepToGain(step: Int, total: Int, cap: Int): Float
     }
 }
