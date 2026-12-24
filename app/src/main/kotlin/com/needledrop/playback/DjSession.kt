@@ -12,10 +12,21 @@ import com.needledrop.library.AnalysisEntity
 import com.needledrop.library.MusicAnalysisEntity
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlin.math.ceil
 
 data class DeckUi(val track: Track?, val status: DeckStatus, val music: MusicAnalysisEntity?, val waveform: FloatArray?,
                   val cueSec: Double)
+
+/** Mixer positions as last set from the screen; the engine resets them on entry (A up, B down, crossfader at A, EQ flat). */
+data class DjMix(
+    val fader: List<Float> = listOf(1f, 0f),
+    val xfader: Float = 0f,
+    val eq: List<List<Float>> = List(2) { listOf(1f, 1f, 1f) },  // low, mid, high: 0 = kill, 1 = flat, 2 = +6 dB
+    val pitchRange: List<Int> = listOf(8, 8),
+    val keyLock: List<Boolean> = listOf(true, true),
+)
 
 data class DjUiState(
     val mode: Int = DjStatus.PARTY,
@@ -24,6 +35,7 @@ data class DjUiState(
     val recording: Boolean = false,
     val recordingSec: Int = 0,
     val recordingGap: Boolean = false,
+    val mix: DjMix = DjMix(),
 )
 
 /**
@@ -54,19 +66,24 @@ class DjSession(
     private val slots = arrayOfNulls<Slot>(2)
     private var status = DjStatus(DjStatus.PARTY, List(2) { EMPTY })
     private var net = SafetyNet()
+    // Loads suspend (analysis, file, waveform); one operation at a time so a library pick can't race an auto-load.
+    private val lock = Mutex()
 
-    suspend fun enter() {
-        if (active) return
+    suspend fun enter() = lock.withLock {
+        if (active) return@withLock
         active = true
         exiting = false
         net = SafetyNet()
         slots.fill(null)
+        status = DjStatus(DjStatus.ENTERING, List(2) { EMPTY })
         engine.enterDj()
         publish(null)
     }
 
     /** Auto: the live deck's song becomes the queue's current, then the engine hands it to the party. */
-    suspend fun exit() {
+    suspend fun exit() = lock.withLock { exitLocked() }
+
+    private fun exitLocked() {
         if (!active || exiting) return
         exiting = true
         val live = engine.djStatus().decks.indexOfFirst { it.live }
@@ -74,7 +91,7 @@ class DjSession(
         engine.exitDj()
     }
 
-    suspend fun pump(events: List<EngineEvent>) {
+    suspend fun pump(events: List<EngineEvent>) = lock.withLock {
         for (ev in events) when (ev) {
             is EngineEvent.DjEntered -> lookup(ev.token)?.let { slots[0] = slotFor(it) }  // already playing
             is EngineEvent.DeckDone -> {
@@ -96,28 +113,27 @@ class DjSession(
         }
         if (!active) {
             _state.value = DjUiState()
-            return
+            return@withLock
         }
         status = engine.djStatus()
         val djing = status.mode == DjStatus.DJ && !exiting
         if (djing) for (d in 0..1) if (slots[d] == null) autoLoad(d)
         val action = if (djing) net.update(nowMs(), liveRemainingSec(), otherAudible()) else SafetyNet.Action.None
-        if (action == SafetyNet.Action.Auto) exit()
+        if (action == SafetyNet.Action.Auto) exitLocked()
         publish((action as? SafetyNet.Action.Countdown)?.sec)
     }
 
     /** Plays [track] next and loads it onto [deck]; refused while that deck plays. */
-    suspend fun loadFromLibrary(deck: Int, track: Track): Boolean {
-        if (!active || deck !in 0..1 || status.decks[deck].playing) return false
+    suspend fun loadFromLibrary(deck: Int, track: Track): Boolean = lock.withLock {
+        if (!active || exiting || deck !in 0..1 || status.decks[deck].playing) return@withLock false
         queue.playNext(track)
-        return load(deck, track).also { publish(_state.value.countdownSec) }
+        load(deck, track).also { publish(_state.value.countdownSec) }
     }
 
     /** Reloads a stopped deck's song at its cue point. */
-    suspend fun backToStart(deck: Int) {
-        val slot = slots.getOrNull(deck) ?: return
-        if (status.decks[deck].playing) return
-        load(deck, slot.track)
+    suspend fun backToStart(deck: Int) = lock.withLock {
+        val slot = slots.getOrNull(deck) ?: return@withLock
+        if (!exiting && !status.decks[deck].playing) load(deck, slot.track)
     }
 
     /** Any fader, crossfader or play touch: the safety net stands down for 30 s. */

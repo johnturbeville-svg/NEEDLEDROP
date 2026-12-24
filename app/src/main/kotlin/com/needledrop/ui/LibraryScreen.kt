@@ -32,7 +32,7 @@ import com.needledrop.domain.Track
 
 /** DJ Mode's library: pick a song to play next (it loads onto the next free deck). */
 @Composable
-fun LibraryScreen(tracks: List<Track>, onPick: (Track) -> Unit, onBack: () -> Unit, modifier: Modifier = Modifier) {
+fun LibraryScreen(tracks: List<Track>, onPick: (Track) -> Unit, onBack: () -> Unit, modifier: Modifier = Modifier, pickLabel: String = "Play next") {
     var query by rememberSaveable { mutableStateOf("") }
     var sort by rememberSaveable { mutableStateOf(LibrarySort.TITLE) }
     val shown = remember(tracks, query, sort) { LibraryBrowse.filter(tracks, query, sort) }
@@ -51,7 +51,7 @@ fun LibraryScreen(tracks: List<Track>, onPick: (Track) -> Unit, onBack: () -> Un
         LazyColumn(Modifier.weight(1f)) {
             items(shown, key = { it.id }) { t ->
                 Row(
-                    Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable(onClickLabel = "Play next") { onPick(t) }.padding(vertical = 4.dp),
+                    Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable(onClickLabel = pickLabel) { onPick(t) }.padding(vertical = 4.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Column(Modifier.weight(1f)) {

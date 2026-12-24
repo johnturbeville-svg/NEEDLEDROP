@@ -53,7 +53,8 @@ class FakeAccess : TrackAccess {
     override suspend fun openFd(track: Track): Int? { openCalls += track.id; return if (track.id in unopenable) null else 7 }
     override suspend fun unreachableTracksWith(track: Track): Set<Long> = if (track.id in goneSource) goneSource else emptySet()
     override suspend fun extOf(trackId: Long) = "mp3"
-    override suspend fun zoomWaveform(track: Track): FloatArray? = null
+    var zoom: suspend (Track) -> FloatArray? = { null }
+    override suspend fun zoomWaveform(track: Track): FloatArray? = zoom(track)
 }
 
 class FakeSettings(boost: Boolean = false, beatmix: Boolean = true) : SettingsStore {

@@ -38,6 +38,8 @@ fun PartyScreen(
     onQueue: (() -> Unit)?,
     onSettings: () -> Unit,
     modifier: Modifier = Modifier,
+    onDj: () -> Unit = {},
+    onStopRecording: () -> Unit = {},
 ) {
     Column(modifier.fillMaxSize().padding(20.dp), horizontalAlignment = Alignment.CenterHorizontally) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
@@ -82,6 +84,11 @@ fun PartyScreen(
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             OutlinedButton(onClick = onOrder) { Text("Play order") }
             if (onQueue != null) OutlinedButton(onClick = onQueue) { Text("Up next") }
+            if (s.active) FilledTonalButton(onClick = onDj) { Text("DJ") }
+        }
+        s.recordingSec?.let { sec ->
+            Spacer(Modifier.height(8.dp))
+            OutlinedButton(onClick = onStopRecording) { Text("● REC ${DjUiLogic.clock(sec)} · Stop") }
         }
     }
 }

@@ -31,6 +31,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.window.core.layout.WindowWidthSizeClass
+import com.needledrop.domain.engine.DjStatus
 import com.needledrop.library.PlaylistSummary
 import kotlinx.coroutines.launch
 
@@ -47,7 +48,7 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-private enum class Screen { Party, Settings, Calibrate }
+private enum class Screen { Party, Settings, Calibrate, Dj, Library }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -62,6 +63,13 @@ private fun App(vm: PartyViewModel) {
     val scanning by vm.scanning.collectAsState()
     val onboarded by vm.onboarded.collectAsState()
     var screen by remember { mutableStateOf(Screen.Party) }
+    val djs by vm.dj.collectAsState()
+    var libraryDeck by remember { mutableStateOf(0) }
+    // DJ Mode ended (Auto, safety net, or the party): back to the party. Reads the live value, not the collected
+    // one, which can still say PARTY for a frame after the DJ button.
+    LaunchedEffect(djs.mode, screen) {
+        if ((screen == Screen.Dj || screen == Screen.Library) && vm.dj.value.mode == DjStatus.PARTY) screen = Screen.Party
+    }
     var showOrder by remember { mutableStateOf(false) }
     var showQueue by remember { mutableStateOf(false) }
     var exporting by remember { mutableStateOf<PlaylistSummary?>(null) }
@@ -99,6 +107,20 @@ private fun App(vm: PartyViewModel) {
             onSave = { ms -> vm.party.saveCalibration(ms); screen = Screen.Settings },
             onCancel = { vm.party.cancelCalibration(); screen = Screen.Settings },
         )
+        return
+    }
+
+    if (screen == Screen.Library) {
+        BackHandler { screen = Screen.Dj }
+        LibraryScreen(tracks, onPick = { vm.party.djLoad(libraryDeck, it); screen = Screen.Dj }, onBack = { screen = Screen.Dj },
+            pickLabel = "Load on deck ${"AB"[libraryDeck]}")
+        return
+    }
+
+    if (screen == Screen.Dj) {
+        BackHandler {}  // leaving DJ Mode is Auto, never an accidental back swipe
+        DjScreen(djs, s.displayLatencyMs, vm.party, onLoad = { libraryDeck = it; screen = Screen.Library },
+            onAuto = { vm.party.exitDj() })
         return
     }
 
@@ -142,6 +164,8 @@ private fun App(vm: PartyViewModel) {
             onQueue = if (wide) null else ({ showQueue = true }),
             onSettings = { screen = Screen.Settings },
             modifier = m,
+            onDj = { vm.party.enterDj(); screen = Screen.Dj },
+            onStopRecording = { vm.party.toggleRecording() },
         )
     }
     val queue = @Composable { m: Modifier ->

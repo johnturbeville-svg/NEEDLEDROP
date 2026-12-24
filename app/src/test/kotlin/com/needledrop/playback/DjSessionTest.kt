@@ -10,6 +10,9 @@ import com.needledrop.domain.engine.Edges
 import com.needledrop.domain.engine.EngineEvent
 import com.needledrop.library.AnalysisEntity
 import com.needledrop.library.MusicAnalysisEntity
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -107,6 +110,22 @@ class DjSessionTest {
         dj.pump(emptyList())
         assertFalse(dj.loadFromLibrary(1, lib[7]))
         assertEquals(7L, engine.loads.last().token)
+    }
+
+    @Test
+    fun libraryPickWaitsForAutoLoad() = runTest {
+        entered()
+        val gate = CompletableDeferred<FloatArray?>()
+        var first = true
+        access.zoom = { if (first) { first = false; gate.await() } else null }
+        engine.status = DjStatus(DjStatus.DJ, listOf(deck(-1), deck(2, 30.0, playing = true, live = true, gain = 1.0)))
+        launch { dj.pump(listOf(EngineEvent.DeckDone(1))) }  // auto-loads deck A, held at its waveform
+        advanceUntilIdle()
+        launch { dj.loadFromLibrary(0, lib[6]) }
+        advanceUntilIdle()
+        gate.complete(null)
+        advanceUntilIdle()
+        assertEquals(engine.loads.last { it.deck == 0 }.token, dj.state.value.decks[0].track?.id)
     }
 
     @Test
