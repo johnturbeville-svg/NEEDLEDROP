@@ -2,6 +2,10 @@
 
 #include <cstdio>
 #include <fcntl.h>
+#include <fstream>
+#include <grp.h>
+#include <sys/stat.h>
+#include <sys/wait.h>
 #include <string>
 #include <unistd.h>
 #include <vector>
@@ -53,6 +57,41 @@ TEST(DecoderTest, FdVariantDecodes) {
   ::close(fd);  // decoder dup()s the fd
   ASSERT_NE(d, nullptr);
   EXPECT_GT(readAll(*d).size(), 80000u * 2);
+}
+
+// Android hands the app an fd for a file the app may not open by path (a folder-picker document): every
+// decoder must read through that fd, never re-open the file. Here the file is locked after opening and, as
+// root ignores permissions, the decode runs in a child that has dropped to an unprivileged user.
+bool decodesThroughFdOnly(const char* name, const char* ext) {
+  const std::string path = tempPath(ext);
+  {
+    std::ifstream in(fixture(name), std::ios::binary);
+    std::ofstream out(path, std::ios::binary);
+    out << in.rdbuf();
+  }
+  const int fd = ::open(path.c_str(), O_RDONLY);
+  if (fd < 0) return false;
+  ::chmod(path.c_str(), 0);
+  const pid_t pid = ::fork();
+  if (pid == 0) {
+    if (::geteuid() == 0 && (::setgroups(0, nullptr) != 0 || ::setresgid(65534, 65534, 65534) != 0 ||
+                             ::setresuid(65534, 65534, 65534) != 0)) ::_exit(2);
+    auto d = nd::openDecoderFd(fd, ext + 1);
+    ::_exit(d && readAll(*d).size() > 80000u * 2 ? 0 : 1);
+  }
+  int status = -1;
+  ::waitpid(pid, &status, 0);
+  ::close(fd);
+  ::chmod(path.c_str(), 0600);
+  std::remove(path.c_str());
+  return WIFEXITED(status) && WEXITSTATUS(status) == 0;
+}
+
+TEST(DecoderTest, DecodesAnFdItMayNotReopen) {
+  EXPECT_TRUE(decodesThroughFdOnly("sine440.mp3", ".mp3"));
+  EXPECT_TRUE(decodesThroughFdOnly("sine440.flac", ".flac"));
+  EXPECT_TRUE(decodesThroughFdOnly("sine440.ogg", ".ogg"));
+  EXPECT_TRUE(decodesThroughFdOnly("sine440.wav", ".wav"));
 }
 
 TEST(DecoderTest, MonoIsDuplicatedToStereo) {

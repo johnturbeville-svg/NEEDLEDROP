@@ -16,9 +16,10 @@ class NativeDecoder {
   virtual bool seek(uint64_t frame) = 0;
 };
 
-std::unique_ptr<NativeDecoder> openMp3(const std::string& path);
-std::unique_ptr<NativeDecoder> openFlac(const std::string& path);
-std::unique_ptr<NativeDecoder> openOgg(const std::string& path);
-std::unique_ptr<NativeDecoder> openWav(const std::string& path);
+// Each reads through its own dup of fd and never re-opens the file; the caller keeps (and closes) fd.
+std::unique_ptr<NativeDecoder> openMp3(int fd);
+std::unique_ptr<NativeDecoder> openFlac(int fd);
+std::unique_ptr<NativeDecoder> openOgg(int fd);
+std::unique_ptr<NativeDecoder> openWav(int fd);
 
 }  // namespace nd

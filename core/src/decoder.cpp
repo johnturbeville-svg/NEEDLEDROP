@@ -2,6 +2,8 @@
 
 #include <algorithm>
 #include <cctype>
+#include <fcntl.h>
+#include <unistd.h>
 #include <string>
 #include <vector>
 
@@ -83,13 +85,13 @@ class StereoDecoder final : public Decoder {
   int64_t pos_ = 0;
 };
 
-std::unique_ptr<Decoder> open(const std::string& path, Format f) {
+std::unique_ptr<Decoder> open(int fd, Format f) {
   std::unique_ptr<NativeDecoder> n;
   switch (f) {
-    case Format::Mp3: n = openMp3(path); break;
-    case Format::Flac: n = openFlac(path); break;
-    case Format::Ogg: n = openOgg(path); break;
-    case Format::Wav: n = openWav(path); break;
+    case Format::Mp3: n = openMp3(fd); break;
+    case Format::Flac: n = openFlac(fd); break;
+    case Format::Ogg: n = openOgg(fd); break;
+    case Format::Wav: n = openWav(fd); break;
     case Format::Platform:
     case Format::Unknown: return nullptr;
   }
@@ -101,8 +103,7 @@ std::unique_ptr<Decoder> open(const std::string& path, Format f) {
 
 std::unique_ptr<Decoder> openDecoderFd(int fd, std::string_view extension) {
   if (fd < 0) return nullptr;
-  // Re-open through procfs so each decoder gets an independent file position.
-  return open("/proc/self/fd/" + std::to_string(fd), formatFor(extension));
+  return open(fd, formatFor(extension));  // never by path: Android may refuse the app a path re-open
 }
 
 std::unique_ptr<Decoder> openDecoderFd(int fd, std::string_view extension, const PlatformOpener& platform) {
@@ -117,7 +118,11 @@ std::unique_ptr<Decoder> openDecoderFd(int fd, std::string_view extension, const
 std::unique_ptr<Decoder> openDecoderFile(const std::string& path) {
   const auto dot = path.find_last_of('.');
   if (dot == std::string::npos) return nullptr;
-  return open(path, formatFor(std::string_view(path).substr(dot + 1)));
+  const int fd = ::open(path.c_str(), O_RDONLY | O_CLOEXEC);
+  if (fd < 0) return nullptr;
+  auto d = open(fd, formatFor(std::string_view(path).substr(dot + 1)));
+  ::close(fd);  // the decoder keeps its own dup
+  return d;
 }
 
 }  // namespace nd
