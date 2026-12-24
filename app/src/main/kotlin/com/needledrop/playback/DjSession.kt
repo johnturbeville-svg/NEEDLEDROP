@@ -19,6 +19,23 @@ import kotlin.math.ceil
 data class DeckUi(val track: Track?, val status: DeckStatus, val music: MusicAnalysisEntity?, val waveform: FloatArray?,
                   val cueSec: Double)
 
+/** What the DJ screen can do (PartyController); an interface so the screen can be tested. */
+interface DjControls {
+    fun djPlay(deck: Int, on: Boolean)
+    fun djBackToStart(deck: Int)
+    fun djSync(deck: Int)
+    fun djPitch(deck: Int, ratio: Double)
+    fun djPitchRange(deck: Int, percent: Int)
+    fun djBend(deck: Int, dir: Int)
+    fun djKeyLock(deck: Int, on: Boolean)
+    fun djLoop(deck: Int, beats: Int)
+    fun djEq(deck: Int, band: Int, value: Float)
+    fun djFader(deck: Int, level: Float)
+    fun djCrossfader(x: Float)
+    fun toggleRecording()
+    fun togglePause()
+}
+
 /** Mixer positions as last set from the screen; the engine resets them on entry (A up, B down, crossfader at A, EQ flat). */
 data class DjMix(
     val fader: List<Float> = listOf(1f, 0f),
@@ -35,6 +52,8 @@ data class DjUiState(
     val recording: Boolean = false,
     val recordingSec: Int = 0,
     val recordingGap: Boolean = false,
+    /** The last recording hit an error and stopped by itself (what it had is kept). */
+    val recordingError: Boolean = false,
     val mix: DjMix = DjMix(),
 )
 
@@ -117,7 +136,9 @@ class DjSession(
         }
         status = engine.djStatus()
         val djing = status.mode == DjStatus.DJ && !exiting
-        if (djing) for (d in 0..1) if (slots[d] == null) autoLoad(d)
+        // the engine's token, not the slot, says a deck is empty: a handoff can land between the event poll and
+        // the status read, leaving deck A playing with no slot yet
+        if (djing) for (d in 0..1) if (slots[d] == null && status.decks[d].token < 0) autoLoad(d)
         val action = if (djing) net.update(nowMs(), liveRemainingSec(), otherAudible()) else SafetyNet.Action.None
         if (action == SafetyNet.Action.Auto) exitLocked()
         publish((action as? SafetyNet.Action.Countdown)?.sec)
@@ -145,8 +166,8 @@ class DjSession(
     private suspend fun autoLoad(d: Int) {
         repeat(MAX_ATTEMPTS) {
             // the queue's current when no deck has it (its deck was cleared), else the next song
-            val t = listOfNotNull(queue.current, queue.peekNext()).firstOrNull { c -> slots.none { it?.track?.id == c.id } }
-                ?: return
+            val t = listOfNotNull(queue.current, queue.peekNext())
+                .firstOrNull { c -> slots.none { it?.track?.id == c.id } && status.decks.none { it.token == c.id } } ?: return
             if (load(d, t)) return
             if (t.id == queue.current?.id) queue.advance() else queue.discard(t.id)
         }

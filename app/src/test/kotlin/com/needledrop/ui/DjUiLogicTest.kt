@@ -39,7 +39,23 @@ class DjUiLogicTest {
 
     @Test
     fun wideFrom600dp() {
-        assertFalse(DjUiLogic.wide(599))
-        assertTrue(DjUiLogic.wide(600))
+        assertFalse(DjUiLogic.wide(599, 700))
+        assertTrue(DjUiLogic.wide(600, 700))
+    }
+
+    @Test
+    fun landscapePhoneIsNotWide() {
+        assertFalse(DjUiLogic.wide(800, 360))  // a phone on its side: the mixer wouldn't fit without scrolling
+        assertTrue(DjUiLogic.wide(600, 480))
+    }
+
+    @Test
+    fun matchedDecksTicksLineUpAcrossTheWindow() {
+        // A: 120 BPM at speed 1. B: 100 BPM pitched to 1.2 (heard at 120). Both on a beat at the playhead.
+        val a = DjUiLogic.windowFraction(10.0 + 3 * 0.5, heardSec = 10.0, speed = 1.0)
+        val b = DjUiLogic.windowFraction(20.0 + 3 * 0.6, heardSec = 20.0, speed = 1.2)
+        assertEquals(a, b, 1e-9)  // three beats later they still line up on screen, as they do by ear
+        val (from, to) = DjUiLogic.sourceWindow(20.0, 1.2)
+        assertEquals(DjUiLogic.WINDOW_SEC * 1.2, to - from, 1e-9)
     }
 }

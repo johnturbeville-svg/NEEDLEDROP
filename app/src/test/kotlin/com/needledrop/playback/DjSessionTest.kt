@@ -81,6 +81,17 @@ class DjSessionTest {
     }
 
     @Test
+    fun autoLoadNeverReplacesAPlayingDeck() = runTest {
+        queue.start(PlayOrder.ByDateAdded(false))
+        dj.enter()
+        // the handoff landed after this pump's events were polled: deck A plays song 1, DjEntered comes next time
+        engine.status = DjStatus(DjStatus.DJ, listOf(deck(1, 10.0, playing = true, live = true, gain = 1.0), deck(-1)))
+        dj.pump(emptyList())
+        assertTrue(engine.loads.none { it.deck == 0 })
+        assertEquals(2L, engine.loads.single().token)
+    }
+
+    @Test
     fun cueIsFirstConfidentDownbeat() {
         val a = AnalysisEntity(1, failed = false, leadingSilenceSec = 1.0, endOfAudioSec = 100.0)
         fun m(phase: Int) = MusicAnalysisEntity(1, failed = false, bpm = 120.0, firstBeatSec = 0.2, steadiness = 0.9, downbeatPhase = phase)

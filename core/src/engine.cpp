@@ -15,6 +15,8 @@ constexpr double kPlayNowFadeSec = 0.3;
 constexpr int kMaxBlock = 1024;
 constexpr int kSteerBlock = 256;              // tempo-ramp updates at least this often (frames)
 constexpr double kDeckHistorySec = 20.0;      // DJ loops replay from this much of each deck's song
+constexpr double kLateMixSec = 0.02;          // a beatmix started later than this would be out of phase
+constexpr double kLateFadeSec = 2.0;          // the crossfade used instead
 
 struct Command {
   enum Type { PlayNow, SetNext, ClearNext, Skip, EnterDj, ExitDj, DjLoad, DjPlay, DjKeyLock, DjLoop, DjSync } type;
@@ -349,10 +351,13 @@ struct Engine::Impl final : DjHost {
         const TransitionPlan p = planFor(*cur, *next);
         const double until = p.startNextAtSec - cur->positionSec();
         if (until <= 0) {
-          if (p.kind == TransitionKind::Beatmix && next->stretched()) {
+          const bool late = -until > kLateMixSec;  // next song arrived after its start (e.g. a late DJ handback)
+          if (p.kind == TransitionKind::Beatmix && next->stretched() && !late) {
             startMix(p);
           } else {
-            if (p.fadeOutSec > 0) startFade(cur, p.fadeOutSec); else retire(cur);
+            // a missed beatmix can't line up any more: a short crossfade, not a mix out of phase
+            const double fade = p.kind == TransitionKind::Beatmix ? std::min(p.fadeOutSec, kLateFadeSec) : p.fadeOutSec;
+            if (fade > 0) startFade(cur, fade); else retire(cur);
             promoteNext();
           }
           continue;

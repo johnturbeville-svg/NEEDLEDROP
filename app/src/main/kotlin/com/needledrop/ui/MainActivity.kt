@@ -120,7 +120,7 @@ private fun App(vm: PartyViewModel) {
     if (screen == Screen.Dj) {
         BackHandler {}  // leaving DJ Mode is Auto, never an accidental back swipe
         DjScreen(djs, s.displayLatencyMs, vm.party, onLoad = { libraryDeck = it; screen = Screen.Library },
-            onAuto = { vm.party.exitDj() })
+            onAuto = { vm.party.exitDj() }, playing = s.playing)
         return
     }
 

@@ -111,8 +111,10 @@ void DjMixer::loop(int d, int beats) {
   }
   const BeatGrid& g = k.v->grid;
   const double p = 60.0 / g.bpm, len = beats * p;
+  const double end = k.v->edges().endOfAudioSec;  // a loop past the audio would play silence and never wrap
   const double nearest = g.firstBeatSec + std::round((k.v->positionSec() - g.firstBeatSec) / p) * p;
   for (double s : {k.loopBeats > 0 ? k.loopStart : nearest, nearest, nearest + p}) {
+    if (end > 0 && s + len > end) continue;
     if (k.v->setLoop(s, len)) {
       k.loopStart = s;
       k.loopBeats = beats;
@@ -154,6 +156,10 @@ bool DjMixer::exit() {
   if (l < 0) return false;
   exiting_ = true;
   exitLive_ = l;
+  if (deck_[l].loopBeats > 0) {  // the party can't mix out of a loop: the song carries on
+    deck_[l].v->clearLoop();
+    deck_[l].loopBeats = 0;
+  }
   exitPos_ = 0;
   exitLen_ = static_cast<int64_t>(kExitSec * rate_);
   if (!deck_[l].playing) {  // a paused live deck fades in from silence

@@ -78,7 +78,7 @@ class PartyController(
     private val library: LibraryRepository,
     files: FileAccess,
     val settings: PrefsSettingsStore,
-) {
+) : DjControls {
     private val thread = Executors.newSingleThreadExecutor { Thread(it, "needledrop-player") }.asCoroutineDispatcher()
     private val scope = CoroutineScope(SupervisorJob() + thread)
     private val am = context.getSystemService(AudioManager::class.java)
@@ -286,9 +286,11 @@ class PartyController(
         sessionController = androidx.media3.session.MediaController.Builder(context, token).buildAsync()
     }
 
-    fun togglePause() = scope.launch {
-        if (player.state == PartyPlayer.State.PLAYING) player.pause() else if (focusGranted()) player.resume()
-        publish()
+    override fun togglePause() {
+        scope.launch {
+            if (player.state == PartyPlayer.State.PLAYING) player.pause() else if (focusGranted()) player.resume()
+            publish()
+        }
     }
 
     fun skip() = scope.launch { if (!djActive()) player.skip(); publish() }  // the decks own the music in DJ Mode
@@ -321,7 +323,7 @@ class PartyController(
 
     private fun publishDj() {
         _dj.value = dj.state.value.copy(recording = recording(), recordingSec = if (recording()) recorder.elapsedSec else 0,
-            recordingGap = recording() && recorder.hadGap, mix = mix)
+            recordingGap = recording() && recorder.hadGap, recordingError = engineCreated && recorder.failed, mix = mix)
     }
 
     private fun setMix(m: DjMix) {
@@ -346,43 +348,45 @@ class PartyController(
     fun exitDj() = scope.launch { dj.exit(); publishDj() }
 
     // Continuous controls are lock-free engine parameters: set them straight from the UI thread.
-    fun djFader(deck: Int, level: Float) {
+    override fun djFader(deck: Int, level: Float) {
         engine.djSetFader(deck, level)
         setMix(mix.copy(fader = mix.fader.with(deck, level)))
         touch()
     }
 
-    fun djCrossfader(x: Float) {
+    override fun djCrossfader(x: Float) {
         engine.djSetCrossfader(x)
         setMix(mix.copy(xfader = x))
         touch()
     }
 
-    fun djEq(deck: Int, band: Int, value: Float) {
+    override fun djEq(deck: Int, band: Int, value: Float) {
         val eq = mix.eq[deck].with(band, value)
         engine.djSetEq(deck, eq[0], eq[1], eq[2])
         setMix(mix.copy(eq = mix.eq.with(deck, eq)))
     }
 
-    fun djPitch(deck: Int, ratio: Double) = engine.djSetPitch(deck, ratio)
-    fun djPitchRange(deck: Int, percent: Int) = setMix(mix.copy(pitchRange = mix.pitchRange.with(deck, percent)))
-    fun djBend(deck: Int, dir: Int) = engine.djBend(deck, dir)
+    override fun djPitch(deck: Int, ratio: Double) = engine.djSetPitch(deck, ratio)
+    override fun djPitchRange(deck: Int, percent: Int) = setMix(mix.copy(pitchRange = mix.pitchRange.with(deck, percent)))
+    override fun djBend(deck: Int, dir: Int) = engine.djBend(deck, dir)
 
     // Discrete actions are engine commands (one producer): the player thread sends them.
-    fun djPlay(deck: Int, on: Boolean) = scope.launch { engine.djPlay(deck, on); dj.touch(); publishDj() }
-    fun djKeyLock(deck: Int, on: Boolean) {
+    override fun djPlay(deck: Int, on: Boolean) { scope.launch { engine.djPlay(deck, on); dj.touch(); publishDj() } }
+    override fun djKeyLock(deck: Int, on: Boolean) {
         setMix(mix.copy(keyLock = mix.keyLock.with(deck, on)))
         scope.launch { engine.djSetKeyLock(deck, on) }
     }
-    fun djLoop(deck: Int, beats: Int) = scope.launch { engine.djSetLoop(deck, beats) }
-    fun djSync(deck: Int) = scope.launch { engine.djSync(deck) }
+    override fun djLoop(deck: Int, beats: Int) { scope.launch { engine.djSetLoop(deck, beats) } }
+    override fun djSync(deck: Int) { scope.launch { engine.djSync(deck) } }
     fun djLoad(deck: Int, t: Track) = scope.launch { dj.loadFromLibrary(deck, t); publishDj(); publish() }
-    fun djBackToStart(deck: Int) = scope.launch { dj.backToStart(deck); publishDj() }
+    override fun djBackToStart(deck: Int) { scope.launch { dj.backToStart(deck); publishDj() } }
 
-    fun toggleRecording() = scope.launch {
-        if (recorder.recording) recorder.stop() else recorder.start()
-        publishDj()
-        publish()
+    override fun toggleRecording() {
+        scope.launch {
+            if (recorder.recording) recorder.stop() else recorder.start()
+            publishDj()
+            publish()
+        }
     }
 
     companion object {

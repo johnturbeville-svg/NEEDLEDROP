@@ -421,3 +421,52 @@ TEST(DjMixer, gridlessDeckSyncAndLoopAreNoOps) {
   EXPECT_EQ(d.loopBeats, 0);
   EXPECT_NEAR(d.positionSec, 5.0, kBlockSec);
 }
+
+TEST(DjMixer, autoWhileLoopingReleasesTheLoop) {
+  nd::Engine e(kRate, false);
+  enterWith(e, silence(40, kRate), plain(40));
+  playB(e, clickTrack(evenBeats(120, 0, 40), 40, kRate), gridded(40, 120));
+  e.djSetFader(1, 1);
+  e.djSetCrossfader(1);  // B live
+  while (e.djStatus().deck[1].positionSec < 10.1) renderSec(e, 0.01);
+  e.djSetLoop(1, 4);
+  renderSec(e, 0.5);
+  ASSERT_EQ(e.djStatus().deck[1].loopBeats, 4);
+  e.exitDj();
+  renderSec(e, 6.0);
+  EXPECT_EQ(e.djStatus().mode, 0);
+  EXPECT_GT(e.positionSec(), 14.5);  // the party's song carried on past the loop instead of repeating it
+}
+
+TEST(DjMixer, loopPastTheEndIsRefused) {
+  nd::Engine e(kRate, false);
+  enterWith(e, silence(40, kRate), plain(40));
+  playB(e, clickTrack(evenBeats(120, 0, 12), 12, kRate), gridded(12, 120));
+  while (e.djStatus().deck[1].positionSec < 9.1) renderSec(e, 0.01);
+  e.djSetLoop(1, 16);  // 8 s from 9.0 would run past the end at 12 s
+  renderSec(e, 0.1);
+  EXPECT_EQ(e.djStatus().deck[1].loopBeats, 0);
+  e.djSetLoop(1, 4);  // 2 s fits
+  renderSec(e, 0.1);
+  EXPECT_EQ(e.djStatus().deck[1].loopBeats, 4);
+}
+
+// The safety net can hand back after the planner's beatmix start: a beatmix can't line up any more.
+TEST(DjMixer, lateHandbackFadesInsteadOfBeatmixing) {
+  nd::Engine e(kRate, false);
+  enterWith(e, onlyChannel(clickTrack(evenBeats(120, 0.25, 60), 60, kRate), 0), gridded(60, 120, 0.25));
+  e.exitDj();
+  renderSec(e, 2.0);
+  ASSERT_EQ(e.djStatus().mode, 0);
+  auto next = [] { return dec(onlyChannel(clickTrack(evenBeats(122, 0.2, 60), 60, kRate), 1)); };
+  e.setNext(next(), 0, gridded(60, 122, 0.2), 3);
+  ASSERT_EQ(e.nextTransitionKind(), 2);
+  const double at = e.nextTransitionAtSec();
+  e.clearNext();
+  renderSec(e, at - e.positionSec() + 1.0);
+  e.setNext(next(), 0, gridded(60, 122, 0.2), 3);
+  const auto s = renderSec(e, 4.0);
+  EXPECT_TRUE(has(drain(e), Ev::TrackStarted, 3));
+  EXPECT_LT(rmsCh(s, 0, 3.0, 4.0), 1e-4);  // the outgoing song is gone after a short crossfade
+  EXPECT_GT(rmsCh(s, 1, 3.0, 4.0), 0.01);  // the incoming song plays
+}

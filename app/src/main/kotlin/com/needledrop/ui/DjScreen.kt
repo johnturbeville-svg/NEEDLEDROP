@@ -51,20 +51,20 @@ import com.needledrop.domain.LatencyCalibrator
 import com.needledrop.domain.MusicNotation
 import com.needledrop.domain.engine.DjStatus
 import com.needledrop.playback.DeckUi
+import com.needledrop.playback.DjControls
 import com.needledrop.playback.DjMix
 import com.needledrop.playback.DjSession
 import com.needledrop.playback.DjUiState
-import com.needledrop.playback.PartyController
 import kotlinx.coroutines.launch
 import kotlin.math.max
 
 private fun deckName(d: Int) = "deck ${"AB"[d]}"
 
 @Composable
-fun DjScreen(s: DjUiState, latencyMs: Int, party: PartyController, onLoad: (Int) -> Unit, onAuto: () -> Unit) {
+fun DjScreen(s: DjUiState, latencyMs: Int, party: DjControls, onLoad: (Int) -> Unit, onAuto: () -> Unit, playing: Boolean = true) {
     // Controls wait for the engine: entering resets the mixer, so a touch before then would be lost.
     val enabled = s.mode == DjStatus.DJ && s.decks.size == 2
-    val wide = DjUiLogic.wide(LocalConfiguration.current.screenWidthDp)
+    val wide = DjUiLogic.wide(LocalConfiguration.current.screenWidthDp, LocalConfiguration.current.screenHeightDp)
     Column(Modifier.fillMaxSize().padding(12.dp).let { if (wide) it else it.verticalScroll(rememberScrollState()) },
         verticalArrangement = Arrangement.spacedBy(8.dp)) {
         s.countdownSec?.let {
@@ -72,8 +72,10 @@ fun DjScreen(s: DjUiState, latencyMs: Int, party: PartyController, onLoad: (Int)
                 Text("Auto-mixing in $it s · touch a fader or play to keep mixing", Modifier.padding(12.dp))
             }
         }
+        // speaker gone, a call, another app: the engine is paused and nothing here would make a sound
+        if (!playing) Button(onClick = { party.togglePause() }, modifier = Modifier.fillMaxWidth()) { Text("Paused · tap to resume") }
         if (!enabled) Text("Waiting for the mix in progress to finish…", style = MaterialTheme.typography.titleMedium)
-        s.decks.forEachIndexed { d, deck -> DeckWave(d, deck, latencyMs) }
+        s.decks.forEachIndexed { d, deck -> DeckWave(d, deck, latencyMs, running = playing) }
         if (enabled) {
             if (wide) {
                 Row(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -101,13 +103,14 @@ fun DjScreen(s: DjUiState, latencyMs: Int, party: PartyController, onLoad: (Int)
                 Text(if (s.recording) "■ STOP REC ${DjUiLogic.clock(s.recordingSec)}" else "● REC")
             }
             if (s.recordingGap) Text("The recording has a gap: the phone fell behind", color = MaterialTheme.colorScheme.error)
+            if (s.recordingError) Text("Recording stopped early; the set up to then is saved", color = MaterialTheme.colorScheme.error)
         }
     }
 }
 
 /** Header line plus the zoomed waveform around the heard position, with beat ticks; both decks share the time scale. */
 @Composable
-private fun DeckWave(d: Int, deck: DeckUi, latencyMs: Int) {
+private fun DeckWave(d: Int, deck: DeckUi, latencyMs: Int, running: Boolean) {
     val st = deck.status
     val t = deck.track
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -117,41 +120,44 @@ private fun DeckWave(d: Int, deck: DeckUi, latencyMs: Int) {
         Text(DjUiLogic.effectiveBpm(deck.music?.bpm ?: 0.0, st.speed), Modifier.width(52.dp))
         if (st.live) Text("LIVE", color = MaterialTheme.colorScheme.primary)
     }
-    // The engine reports every ~50 ms; between reports the playhead moves on at the deck's speed.
+    // The engine reports every ~50 ms; between reports the playhead moves on at the deck's speed, but only while
+    // the deck plays and the engine isn't paused.
+    val moving = st.playing && running
     val status by rememberUpdatedState(st)
     val stamp by rememberUpdatedState(remember(st) { System.nanoTime() })
     val lat by rememberUpdatedState(latencyMs)
     var heard by remember { mutableDoubleStateOf(0.0) }
-    LaunchedEffect(Unit) {
-        while (true) withFrameNanos {
-            val run = if (status.playing) status.speed * (System.nanoTime() - stamp) / 1e9 else 0.0
-            heard = LatencyCalibrator.displayPositionSec(status.positionSec + run, lat)
+    LaunchedEffect(moving) {
+        if (moving) while (true) withFrameNanos {
+            heard = LatencyCalibrator.displayPositionSec(status.positionSec + status.speed * (System.nanoTime() - stamp) / 1e9, lat)
         }
     }
     val wave = if (st.live) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.secondary
     val tick = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f)
     val head = MaterialTheme.colorScheme.error
     Canvas(Modifier.fillMaxWidth().height(64.dp).semantics { contentDescription = "Waveform, ${deckName(d)}" }) {
-        val from = heard - DjUiLogic.WINDOW_SEC / 2
-        val pxPerSec = size.width / DjUiLogic.WINDOW_SEC
+        val pos = if (moving) heard else LatencyCalibrator.displayPositionSec(st.positionSec, latencyMs)
+        val (from, to) = DjUiLogic.sourceWindow(pos, st.speed)
+        fun x(sec: Double) = (DjUiLogic.windowFraction(sec, pos, st.speed) * size.width).toFloat()
         val mid = size.height / 2
         val pps = DjSession.WAVEFORM_POINTS_PER_SEC
         deck.waveform?.let { peaks ->
             val step = 2f
             var x = 0f
-            while (x < size.width) {
-                val i0 = ((from + x / pxPerSec) * pps).toInt().coerceAtLeast(0)
-                val i1 = ((from + (x + step) / pxPerSec) * pps).toInt().coerceAtMost(peaks.size)
+            val secPerPx = (to - from) / size.width
+            var px = 0f
+            while (px < size.width) {
+                val i0 = ((from + px * secPerPx) * pps).toInt().coerceAtLeast(0)
+                val i1 = ((from + (px + step) * secPerPx) * pps).toInt().coerceAtMost(peaks.size)
                 var v = 0f
                 for (i in i0 until i1) v = max(v, peaks[i])
-                if (v > 0) drawLine(wave, Offset(x, mid - v * mid), Offset(x, mid + v * mid), strokeWidth = step * 0.8f)
-                x += step
+                if (v > 0) drawLine(wave, Offset(px, mid - v * mid), Offset(px, mid + v * mid), strokeWidth = step * 0.8f)
+                px += step
             }
         }
         deck.music?.let { m ->
-            for (k in DjUiLogic.beatTicks(m.firstBeatSec, m.bpm, m.downbeatPhase ?: -1, from, from + DjUiLogic.WINDOW_SEC)) {
-                val x = ((k.sec - from) * pxPerSec).toFloat()
-                drawLine(tick, Offset(x, 0f), Offset(x, size.height), strokeWidth = (if (k.bar) 3 else 1).dp.toPx())
+            for (k in DjUiLogic.beatTicks(m.firstBeatSec, m.bpm, m.downbeatPhase ?: -1, from, to)) {
+                drawLine(tick, Offset(x(k.sec), 0f), Offset(x(k.sec), size.height), strokeWidth = (if (k.bar) 3 else 1).dp.toPx())
             }
         }
         drawLine(head, Offset(size.width / 2, 0f), Offset(size.width / 2, size.height), strokeWidth = 2.dp.toPx())
@@ -159,7 +165,7 @@ private fun DeckWave(d: Int, deck: DeckUi, latencyMs: Int) {
 }
 
 @Composable
-private fun DeckControls(d: Int, deck: DeckUi, mix: DjMix, party: PartyController, onLoad: (Int) -> Unit, modifier: Modifier) {
+private fun DeckControls(d: Int, deck: DeckUi, mix: DjMix, party: DjControls, onLoad: (Int) -> Unit, modifier: Modifier) {
     val st = deck.status
     val name = deckName(d)
     val stretch = st.stretched  // false: deck A still on the party's song, which can't change tempo or key here
@@ -219,7 +225,7 @@ private fun BendButton(label: String, description: String, enabled: Boolean, ben
 }
 
 @Composable
-private fun Mixer(mix: DjMix, party: PartyController, modifier: Modifier) {
+private fun Mixer(mix: DjMix, party: DjControls, modifier: Modifier) {
     Column(modifier, verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             for (d in 0..1) Column(Modifier.weight(1f)) {

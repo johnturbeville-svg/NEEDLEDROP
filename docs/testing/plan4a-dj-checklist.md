@@ -38,3 +38,6 @@ Run on the Galaxy Z Fold with the Bluetooth speaker, **unfolded** (inner screen,
 | 17 | TalkBack on: every control is announced with its deck ("Play deck B", "Kill LOW, deck A", "Crossfader"). | | |
 | 18 | Fold/unfold during DJ Mode: no interruption; the inner screen shows both decks' controls side by side, the cover screen shows one deck at a time (swipe or tap Deck A/B). | | |
 | 19 | 20 minutes of DJ Mode on battery with the screen on: no stutter, no dropout, phone not hot. | | |
+| 20 | Light a loop on the live deck and press **AUTO**: the loop releases, the song carries on and the party mixes out of it as usual. A 16-beat loop in the last few seconds of a song is refused (stays unlit). | | |
+| 21 ★ | Ordinary phone turned to landscape in DJ Mode: the one-deck-at-a-time layout scrolls; nothing is cut off. Pause from the notification: the DJ screen shows "Paused · tap to resume" and the waveforms stop. | | |
+| 22 | Party Mode, after this update: one beatmix between two dance tracks sounds as before (the EQ crossover changed underneath it). | | |

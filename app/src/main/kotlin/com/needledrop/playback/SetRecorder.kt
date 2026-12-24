@@ -28,6 +28,9 @@ class SetRecorder(private val context: Context, private val engine: DjApi) {
         private set
     @Volatile var hadGap = false
         private set
+    /** The last recording stopped by itself on an error (what was recorded is kept). */
+    @Volatile var failed = false
+        private set
 
     private var thread: Thread? = null
     @Volatile private var stopRequested = false
@@ -39,6 +42,7 @@ class SetRecorder(private val context: Context, private val engine: DjApi) {
         val out = open() ?: return false
         stopRequested = false
         hadGap = false
+        failed = false
         elapsedSec = 0
         engine.startRecording()
         recording = true
@@ -155,17 +159,22 @@ class SetRecorder(private val context: Context, private val engine: DjApi) {
             Log.w(TAG, "recording failed", e)
             ok = false
         }
-        finish(out, ok && track >= 0)
+        finish(out, trackStarted = track >= 0)
+        if (!ok && !stopRequested) {  // died mid-set: stop the engine's copy and let the UI know
+            engine.stopRecording()
+            failed = true
+            recording = false
+        }
     }
 
-    private fun finish(out: Output, keep: Boolean) {
+    private fun finish(out: Output, trackStarted: Boolean) {
         runCatching { out.codec.stop() }
         out.codec.release()
-        val finished = keep && runCatching { out.muxer.stop() }.isSuccess
+        val finalized = trackStarted && runCatching { out.muxer.stop() }.isSuccess
         runCatching { out.muxer.release() }
         out.pfd.close()
         val resolver = context.contentResolver
-        if (finished) {
+        if (keepFile(trackStarted, finalized)) {
             resolver.update(out.uri, ContentValues().apply { put(MediaStore.Audio.Media.IS_PENDING, 0) }, null, null)
         } else {
             resolver.delete(out.uri, null, null)
@@ -182,6 +191,9 @@ class SetRecorder(private val context: Context, private val engine: DjApi) {
         private val NAME_TIME = DateTimeFormatter.ofPattern("yyyy-MM-dd HH.mm")
 
         fun fileName(t: LocalDateTime) = "Needledrop ${t.format(NAME_TIME)}.m4a"
+
+        /** Whether the file stays in the library when recording ends, normally or on an error: whatever was recorded. */
+        fun keepFile(trackStarted: Boolean, finalized: Boolean) = trackStarted && finalized
 
         /** Float samples to 16-bit, clamped to ±1 (NaN = silence). */
         fun toPcm16(src: FloatArray, dst: ShortArray, count: Int = src.size) {
