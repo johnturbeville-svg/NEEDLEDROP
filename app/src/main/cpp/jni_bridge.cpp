@@ -124,6 +124,14 @@ JNIEXPORT void JNICALL FN(nativeSetBeatmixAllowed)(JNIEnv*, jclass, jlong h, jbo
 }
 JNIEXPORT jint JNICALL FN(nativeNextTransitionKind)(JNIEnv*, jclass, jlong h) { return H(h)->engine.nextTransitionKind(); }
 JNIEXPORT void JNICALL FN(nativeSetMasterGain)(JNIEnv*, jclass, jlong h, jfloat g) { H(h)->engine.setMasterGain(g); }
+JNIEXPORT void JNICALL FN(nativeSetSpeakerEq)(JNIEnv* env, jclass, jlong h, jfloatArray gains, jboolean mono) {
+  if (env->GetArrayLength(gains) != nd::kEqBands) return;
+  float g[nd::kEqBands];
+  env->GetFloatArrayRegion(gains, 0, nd::kEqBands, g);
+  H(h)->engine.setSpeakerEq(g, mono);
+}
+JNIEXPORT void JNICALL FN(nativeLastCallFade)(JNIEnv*, jclass, jlong h, jdouble sec) { H(h)->engine.lastCallFade(sec); }
+JNIEXPORT void JNICALL FN(nativeCancelLastCallFade)(JNIEnv*, jclass, jlong h) { H(h)->engine.cancelLastCallFade(); }
 JNIEXPORT jdouble JNICALL FN(nativePositionSec)(JNIEnv*, jclass, jlong h) { return H(h)->engine.positionSec(); }
 JNIEXPORT jdouble JNICALL FN(nativeNextTransitionAtSec)(JNIEnv*, jclass, jlong h) {
   return H(h)->engine.nextTransitionAtSec();

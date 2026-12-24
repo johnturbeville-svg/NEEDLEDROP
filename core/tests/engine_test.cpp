@@ -454,6 +454,80 @@ TEST(EngineTest, recordingCopiesTheOutput) {
   EXPECT_EQ(e.recordDroppedFrames(), 0);
 }
 
+namespace {
+std::vector<float> recordSec(nd::Engine& e, double seconds, std::vector<float>* outRendered = nullptr) {
+  std::vector<float> recorded, block(kBlock * 2), got(4096 * 2);
+  for (int b = 0; b < static_cast<int>(seconds * kRate / kBlock); ++b) {
+    e.render(block.data(), kBlock);
+    if (outRendered) outRendered->insert(outRendered->end(), block.begin(), block.end());
+    for (int n; (n = e.recordedFrames(got.data(), 4096)) > 0;) recorded.insert(recorded.end(), got.begin(), got.begin() + n * 2);
+  }
+  return recorded;
+}
+}  // namespace
+
+TEST(EngineTest, RecordingIsPreEqAndPreVolume) {
+  nd::Engine plain(kRate, false);
+  plain.playNow(dec(sine(440, -12, 3, kRate)), 0, cold(3), 1);
+  plain.startRecording();
+  const auto a = recordSec(plain, 1.0);
+  nd::Engine shaped(kRate, false);
+  const float up[nd::kEqBands] = {12, 12, 12, 12, 12};
+  shaped.setSpeakerEq(up, true);
+  shaped.setMasterGain(0.2f);
+  shaped.playNow(dec(sine(440, -12, 3, kRate)), 0, cold(3), 1);
+  shaped.startRecording();
+  std::vector<float> heard;
+  const auto b = recordSec(shaped, 1.0, &heard);
+  ASSERT_EQ(a.size(), b.size());
+  for (size_t i = 0; i < a.size(); ++i) ASSERT_NEAR(a[i], b[i], 1e-4) << i;
+  EXPECT_LT(rmsDb(heard, 0.5, 0.4), rmsDb(a, 0.5, 0.4) - 6.0);  // the speaker path did change
+}
+
+TEST(EngineTest, RecordingNeverClips) {
+  nd::Engine e(kRate, false);
+  e.playNow(dec(sine(440, 6, 3, kRate)), 0, cold(3), 1);  // +6 dBFS: way over full scale
+  e.startRecording();
+  const auto rec = recordSec(e, 1.0);
+  EXPECT_LE(peak(rec.data(), rec.size()), static_cast<float>(dbToLin(nd::kCeilingDbtp)) + 1e-3f);
+}
+
+TEST(EngineTest, AllBandsMaxedNeverExceedsCeiling) {
+  nd::Engine e(kRate, false);
+  const float up[nd::kEqBands] = {12, 12, 12, 12, 12};
+  e.setSpeakerEq(up, false);
+  e.playNow(dec(sine(100, 0, 3, kRate)), 0, cold(3), 1);
+  const auto out = renderSec(e, 2.0);
+  EXPECT_LE(peak(out.data(), out.size()), static_cast<float>(dbToLin(nd::kCeilingDbtp)) + 1e-3f);
+}
+
+TEST(EngineTest, LastCallFadeReachesSilence) {
+  nd::Engine e(kRate, false);
+  e.playNow(dec(sine(440, -12, 40, kRate)), 0, cold(40), 1);
+  const auto before = renderSec(e, 1.0);
+  e.startRecording();  // aligned with the fade's start, like `heard`
+  e.lastCallFade(30.0);
+  std::vector<float> heard;
+  const auto rec = recordSec(e, 32.0, &heard);
+  const double start = std::pow(10.0, rmsDb(before, 0.5, 0.4) / 20.0);
+  const double mid = std::pow(10.0, rmsDb(heard, 15.0, 0.2) / 20.0);
+  EXPECT_GT(mid, 0.1 * start);
+  EXPECT_LT(mid, 0.6 * start);
+  for (size_t i = static_cast<size_t>(30.05 * kRate); i < heard.size() / 2; ++i) ASSERT_EQ(heard[2 * i], 0.0f) << i;
+  for (size_t i = static_cast<size_t>(30.05 * kRate); i < rec.size() / 2; ++i) ASSERT_EQ(rec[2 * i], 0.0f) << i;
+}
+
+TEST(EngineTest, CancelLastCallRestoresLevel) {
+  nd::Engine e(kRate, false);
+  e.playNow(dec(sine(440, -12, 20, kRate)), 0, cold(20), 1);
+  const auto before = renderSec(e, 1.0);
+  e.lastCallFade(30.0);
+  renderSec(e, 10.0);
+  e.cancelLastCallFade();
+  const auto after = renderSec(e, 2.0);
+  EXPECT_NEAR(rmsDb(after, 1.0, 0.5), rmsDb(before, 0.5, 0.4), 0.5);
+}
+
 TEST(EngineTest, recordingDropsWhenNotDrained) {
   nd::Engine e(kRate, false);
   e.playNow(dec(sine(440, -12, 10, kRate)), 0, cold(10), 1);

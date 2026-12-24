@@ -100,6 +100,20 @@ struct Engine::Impl final : DjHost {
   StereoRing record;
   std::atomic<bool> recording{false};
   std::atomic<int64_t> recordDropped{0};
+  Limiter recordLimiter;
+  bool wasRecording = false;
+  float recordBuf[kMaxBlock * 2];
+  // speaker EQ (control side writes gains + mono, then bumps the generation)
+  SpeakerEq speakerEq;
+  std::atomic<float> eqGain[kEqBands] = {};
+  std::atomic<bool> eqMono{false};
+  std::atomic<int> eqGen{0};
+  int eqGenSeen = 0;
+  // last call: generation-tagged command; seconds > 0 starts a fade, <= 0 cancels
+  std::atomic<double> lastCallSec{0.0};
+  std::atomic<int> lastCallGen{0};
+  int lastCallGenSeen = 0;
+  double lastCallLevel = 1.0, lastCallStep = 0.0;  // applied gain = level^2 (gentle start, steady finish)
   // DJ Mode (audio thread): 0 party, 1 waiting for an auto-mix to end, 2 DJ
   DjMixer dj;
   int djMode = 0;
@@ -108,7 +122,36 @@ struct Engine::Impl final : DjHost {
   float voiceBuf[kMaxBlock * 2];
 
   Impl(int r, bool t)
-      : rate(r), threaded(t), limiter(r), record(static_cast<size_t>(kRecordRingSec * r)), dj(r, *this) {}
+      : rate(r), threaded(t), limiter(r), record(static_cast<size_t>(kRecordRingSec * r)), recordLimiter(r),
+        speakerEq(r), dj(r, *this) {}
+
+  void applyLastCall(float* out, int frames) {
+    const int gen = lastCallGen.load(std::memory_order_acquire);
+    if (gen != lastCallGenSeen) {
+      lastCallGenSeen = gen;
+      const double sec = lastCallSec.load();
+      lastCallStep = sec > 0 ? -lastCallLevel / (sec * rate) : 1.0 / rate;
+    }
+    if (lastCallStep == 0.0 && lastCallLevel == 1.0) return;
+    for (int i = 0; i < frames; ++i) {
+      lastCallLevel = std::clamp(lastCallLevel + lastCallStep, 0.0, 1.0);
+      const auto g = static_cast<float>(lastCallLevel * lastCallLevel);
+      out[2 * i] *= g;
+      out[2 * i + 1] *= g;
+    }
+    if (lastCallLevel >= 1.0 && lastCallStep > 0) lastCallStep = 0.0;
+  }
+
+  void recordTap(const float* out, int frames) {
+    const bool on = recording.load(std::memory_order_relaxed);
+    if (on && !wasRecording) recordLimiter.reset();  // a new recording never starts with the last one's tail
+    wasRecording = on;
+    if (!on) return;
+    std::copy(out, out + 2 * frames, recordBuf);
+    recordLimiter.process(recordBuf, frames);
+    const size_t put = record.write(recordBuf, static_cast<size_t>(frames));
+    if (put < static_cast<size_t>(frames)) recordDropped.fetch_add(static_cast<int64_t>(frames) - static_cast<int64_t>(put));
+  }
 
   // ---- control side ----
   Voice* makeVoice(std::unique_ptr<Decoder> d, double gainDb, const TrackTiming& t, int64_t token,
@@ -455,13 +498,19 @@ struct Engine::Impl final : DjHost {
   void renderBlock(float* out, int frames) {
     if (djMode == 1 && !mixOut) enterDjNow();
     if (djMode == 2) renderDj(out, frames); else renderParty(out, frames);
+    applyLastCall(out, frames);
+    recordTap(out, frames);
+    const int eg = eqGen.load(std::memory_order_acquire);
+    if (eg != eqGenSeen) {
+      eqGenSeen = eg;
+      float g[kEqBands];
+      for (int b = 0; b < kEqBands; ++b) g[b] = eqGain[b].load(std::memory_order_relaxed);
+      speakerEq.setTarget(g, eqMono.load(std::memory_order_relaxed));
+    }
+    speakerEq.process(out, frames);
     const float mg = masterGain.load();
     for (int i = 0; i < frames * 2; ++i) out[i] *= mg;
     limiter.process(out, frames);
-    if (recording.load(std::memory_order_relaxed)) {
-      const size_t put = record.write(out, static_cast<size_t>(frames));
-      if (put < static_cast<size_t>(frames)) recordDropped.fetch_add(static_cast<int64_t>(frames) - static_cast<int64_t>(put));
-    }
     dj.publish(djMode);
   }
 };
@@ -552,6 +601,19 @@ void Engine::skip() { impl_->send({Command::Skip, nullptr}); }
 void Engine::pause() { impl_->paused.store(true); }
 void Engine::resume() { impl_->paused.store(false); }
 void Engine::setMasterGain(float g) { impl_->masterGain.store(std::max(0.0f, g)); }
+void Engine::setSpeakerEq(const float gainsDb[kEqBands], bool mono) {
+  for (int b = 0; b < kEqBands; ++b) impl_->eqGain[b].store(gainsDb[b], std::memory_order_relaxed);
+  impl_->eqMono.store(mono, std::memory_order_relaxed);
+  impl_->eqGen.fetch_add(1, std::memory_order_release);
+}
+void Engine::lastCallFade(double seconds) {
+  impl_->lastCallSec.store(std::max(seconds, 0.001));
+  impl_->lastCallGen.fetch_add(1, std::memory_order_release);
+}
+void Engine::cancelLastCallFade() {
+  impl_->lastCallSec.store(0.0);
+  impl_->lastCallGen.fetch_add(1, std::memory_order_release);
+}
 double Engine::positionSec() const { return impl_->position.load(); }
 double Engine::nextTransitionAtSec() const { return impl_->nextTransition.load(); }
 

@@ -36,6 +36,12 @@ class NativeEngine : EngineApi, DjApi {
     override fun pause() = nativePause(handle)
     override fun resume() = nativeResume(handle)
     override fun setMasterGain(linear: Float) = nativeSetMasterGain(handle, linear)
+    override fun setSpeakerEq(gainsDb: FloatArray, mono: Boolean) {
+        require(gainsDb.size == 5)
+        nativeSetSpeakerEq(handle, gainsDb, mono)
+    }
+    override fun lastCallFade(seconds: Double) = nativeLastCallFade(handle, seconds)
+    override fun cancelLastCallFade() = nativeCancelLastCallFade(handle)
     override fun positionSec(): Double = nativePositionSec(handle)
     override fun nextTransitionAtSec(): Double = nativeNextTransitionAtSec(handle)
     override fun setBeatmixAllowed(on: Boolean) = nativeSetBeatmixAllowed(handle, on)
@@ -108,6 +114,9 @@ class NativeEngine : EngineApi, DjApi {
         @JvmStatic private external fun nativePause(h: Long)
         @JvmStatic private external fun nativeResume(h: Long)
         @JvmStatic private external fun nativeSetMasterGain(h: Long, g: Float)
+        @JvmStatic private external fun nativeSetSpeakerEq(h: Long, gainsDb: FloatArray, mono: Boolean)
+        @JvmStatic private external fun nativeLastCallFade(h: Long, seconds: Double)
+        @JvmStatic private external fun nativeCancelLastCallFade(h: Long)
         @JvmStatic private external fun nativePositionSec(h: Long): Double
         @JvmStatic private external fun nativeNextTransitionAtSec(h: Long): Double
         @JvmStatic private external fun nativeStartClicks(h: Long, bpm: Double)

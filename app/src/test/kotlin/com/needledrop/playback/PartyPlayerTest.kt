@@ -34,6 +34,12 @@ class FakeEngine : EngineApi {
     override fun pause() { paused = true }
     override fun resume() { paused = false }
     override fun setMasterGain(linear: Float) { lastMasterGain = linear }
+    var eq: Pair<List<Float>, Boolean>? = null
+    var fadeSec: Double? = null
+    var fadeCancelled = 0
+    override fun setSpeakerEq(gainsDb: FloatArray, mono: Boolean) { eq = gainsDb.toList() to mono }
+    override fun lastCallFade(seconds: Double) { fadeSec = seconds }
+    override fun cancelLastCallFade() { fadeCancelled++ }
     override fun positionSec() = 0.0
     override fun nextTransitionAtSec() = -1.0
     override fun pollEvents(): List<EngineEvent> = events.toList().also { events.clear() }
