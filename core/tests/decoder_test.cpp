@@ -115,3 +115,18 @@ TEST(DecoderTest, SeekToFrame) {
   const auto rest = readAll(*d);
   EXPECT_EQ(rest.size(), 44100u * 2);
 }
+
+// A beatmix starts the incoming song exactly at a bar line, so a seek must land on the exact sample.
+TEST(DecoderTest, SeekLandsOnExactFrame) {
+  for (const char* name : {"sine440.wav", "sine440.flac", "sine440.mp3", "sine440.ogg"}) {
+    auto ref = nd::openDecoderFile(fixture(name));
+    ASSERT_NE(ref, nullptr) << name;
+    const auto all = readAll(*ref);
+    constexpr int64_t kAt = 30001;  // not on any codec frame boundary
+    auto d = nd::openDecoderFile(fixture(name));
+    ASSERT_TRUE(d->seekToFrame(kAt)) << name;
+    std::vector<float> got(256 * 2);
+    ASSERT_EQ(d->read(got.data(), 256), 256) << name;
+    for (int i = 0; i < 256 * 2; ++i) ASSERT_NEAR(got[i], all[kAt * 2 + i], 1e-3) << name << " sample " << i;
+  }
+}

@@ -99,7 +99,8 @@ class Ogg final : public NativeDecoder {
     }
     return done;
   }
-  bool seek(uint64_t f) override { return stb_vorbis_seek_frame(d_, static_cast<unsigned>(f)) != 0; }
+  // stb_vorbis_seek_frame would only reach the start of the Vorbis frame holding f
+  bool seek(uint64_t f) override { return stb_vorbis_seek(d_, static_cast<unsigned>(f)) != 0; }
 
  private:
   stb_vorbis* d_ = nullptr;

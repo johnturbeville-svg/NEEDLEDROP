@@ -60,7 +60,7 @@ struct Engine::Impl {
     Voice* v = nullptr;
     int64_t left = 0, total = 0;
   };
-  Fade fades[3];  // fade-outs in progress (skip during a mix fades two songs at once)
+  Fade fades[8];  // fade-outs in progress: rapid skips (or a skip during a mix) fade several songs at once
   // beatmix in progress: mixOut is the outgoing song, cur the incoming one
   Voice* mixOut = nullptr;
   TransitionPlan mixPlan;
@@ -127,10 +127,11 @@ struct Engine::Impl {
 
   void startFade(Voice*& from, double sec) {
     if (!from) return;
-    Fade* slot = &fades[0];
-    for (Fade& f : fades)
-      if (!f.v) { slot = &f; break; }
-    retire(slot->v);  // all busy: drop the oldest-placed one
+    // free slots sort first; with none free, the quietest fade (lowest left/total gain) is dropped
+    auto gain = [](const Fade& f) { return f.v ? static_cast<double>(f.left) / f.total : -1.0; };
+    Fade* slot = std::min_element(std::begin(fades), std::end(fades),
+                                  [&](const Fade& a, const Fade& b) { return gain(a) < gain(b); });
+    retire(slot->v);
     slot->v = from;
     from = nullptr;
     slot->total = slot->left = std::max<int64_t>(1, static_cast<int64_t>(sec * rate));
@@ -465,8 +466,10 @@ void Engine::render(float* out, int frames) {
   while (done < frames) {
     const int n = std::min(kMaxBlock, frames - done);
     if (!m.threaded) {
-      for (Voice* v : {m.cur, m.next, m.mixOut, m.fades[0].v, m.fades[1].v, m.fades[2].v})
+      for (Voice* v : {m.cur, m.next, m.mixOut})
         if (v) v->fill();
+      for (auto& f : m.fades)
+        if (f.v) f.v->fill();
     }
     m.renderBlock(out + 2 * done, n);
     done += n;
