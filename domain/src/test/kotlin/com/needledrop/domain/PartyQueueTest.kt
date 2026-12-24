@@ -59,6 +59,18 @@ class PartyQueueTest {
         assertEquals(1, queue.upNext.count { it.id == 15L })
     }
 
+    // A DJ library pick: plays next, once, and the song it displaced stays queued right after it.
+    @Test
+    fun libraryPickPlaysNextOnceAndKeepsDisplaced() {
+        queue.start(PlayOrder.ByDateAdded(false))  // current 1, upNext 2, 3, 4, ...
+        queue.playNext(lib[3])
+        assertEquals(listOf(4L, 2L, 3L, 5L), queue.upNext.take(4).map { it.id })
+        assertEquals(4L, queue.advance()?.id)
+        val later = generateSequence { queue.advance()?.id }.toList()
+        assertTrue(4L !in later)
+        assertEquals(2L, later.first())
+    }
+
     @Test
     fun moveAndRemove() {
         queue.start(PlayOrder.ByDateAdded(false))  // current 1, upNext 2..20
