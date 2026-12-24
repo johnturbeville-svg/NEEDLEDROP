@@ -161,6 +161,13 @@ class LibraryRepository(
 
     suspend fun extOf(trackId: Long): String? = dao.track(trackId)?.ext
 
+    /** (source treeUri, relPath) of a track, for finding art in its folder. */
+    suspend fun artLocation(trackId: Long): Pair<String, String>? {
+        val t = dao.track(trackId) ?: return null
+        val src = dao.sources().firstOrNull { it.id == t.sourceId } ?: return null
+        return src.treeUri to t.relPath
+    }
+
     suspend fun analysisFor(trackId: Long): AnalysisEntity? = dao.analysis(trackId)?.takeUnless { it.failed }
 
     suspend fun isUndecodable(trackId: Long): Boolean = dao.analysis(trackId)?.failed == true

@@ -125,7 +125,8 @@ private fun App(vm: PartyViewModel) {
     if (screen == Screen.Dj) {
         BackHandler {}  // leaving DJ Mode is Auto, never an accidental back swipe
         DjScreen(djs, s.displayLatencyMs, vm.party, onLoad = { libraryDeck = it; screen = Screen.Library },
-            onAuto = { vm.party.exitDj() }, playing = s.playing, eqName = eq.selected.name, onEq = { eqSheet = false })
+            onAuto = { vm.party.exitDj() }, playing = s.playing, eqName = eq.selected.name, onEq = { eqSheet = false },
+            loadArt = vm.art::load)
         eqSheetHost()
         return
     }
@@ -179,6 +180,7 @@ private fun App(vm: PartyViewModel) {
             onStopRecording = { vm.party.toggleRecording() },
             eqName = eq.selected.name,
             onEq = { eqSheet = false },
+            loadArt = vm.art::load,
         )
     }
     val queue = @Composable { m: Modifier ->

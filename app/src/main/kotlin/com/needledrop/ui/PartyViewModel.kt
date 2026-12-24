@@ -5,6 +5,7 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.needledrop.AppGraph
 import com.needledrop.domain.Track
+import com.needledrop.library.ArtLoader
 import com.needledrop.library.AnalysisWorker
 import com.needledrop.library.AndroidDocumentTree
 import com.needledrop.library.PlaylistSummary
@@ -20,6 +21,7 @@ class PartyViewModel(app: Application) : AndroidViewModel(app) {
     val party = graph.party
     val state = party.state
     val dj = party.djState
+    val art = ArtLoader(app, graph.library)
     val tracks: StateFlow<List<Track>> = graph.library.tracks().stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
     val progress: StateFlow<Pair<Int, Int>> = graph.library.analysisProgress().stateIn(viewModelScope, SharingStarted.Eagerly, 0 to 0)
     val fullProgress: StateFlow<Pair<Int, Int>> = graph.library.fullAnalysisProgress().stateIn(viewModelScope, SharingStarted.Eagerly, 0 to 0)

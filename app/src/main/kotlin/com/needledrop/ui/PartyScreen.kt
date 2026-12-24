@@ -1,5 +1,16 @@
 package com.needledrop.ui
 
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.produceState
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.unit.Dp
+import com.needledrop.domain.Track
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -43,6 +54,7 @@ fun PartyScreen(
     onStopRecording: () -> Unit = {},
     eqName: String? = null,
     onEq: () -> Unit = {},
+    loadArt: suspend (Track) -> ImageBitmap? = { null },
 ) {
     Column(modifier.fillMaxSize().padding(20.dp), horizontalAlignment = Alignment.CenterHorizontally) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
@@ -60,6 +72,8 @@ fun PartyScreen(
             Button(onClick = onStart) { Text("Start the party") }
         } else {
             val t = s.current
+            CoverArt(t, 160.dp, loadArt)
+            Spacer(Modifier.height(12.dp))
             Text(t.title, style = MaterialTheme.typography.headlineMedium, textAlign = TextAlign.Center, maxLines = 2, overflow = TextOverflow.Ellipsis)
             Text(t.artist, style = MaterialTheme.typography.titleMedium)
             Text(listOfNotNull(t.album, t.year?.toString()).joinToString(" · "), style = MaterialTheme.typography.bodyMedium)
@@ -94,5 +108,16 @@ fun PartyScreen(
             Spacer(Modifier.height(8.dp))
             OutlinedButton(onClick = onStopRecording) { Text("● REC ${DjUiLogic.clock(sec)} · Stop") }
         }
+    }
+}
+
+/** Square cover; a same-size placeholder while loading or when there is none, so the layout never jumps. */
+@Composable
+internal fun CoverArt(track: Track?, size: Dp, loadArt: suspend (Track) -> ImageBitmap?) {
+    val art by produceState<ImageBitmap?>(null, track?.id) { value = track?.let { loadArt(it) } }
+    Box(Modifier.size(size).clip(RoundedCornerShape(8.dp)).background(MaterialTheme.colorScheme.surfaceVariant),
+        contentAlignment = Alignment.Center) {
+        art?.let { Image(it, contentDescription = "Album art", contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize()) }
+            ?: Text("♪", style = MaterialTheme.typography.headlineMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }

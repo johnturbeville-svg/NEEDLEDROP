@@ -38,6 +38,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import com.needledrop.domain.Track
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalConfiguration
@@ -62,7 +64,7 @@ private fun deckName(d: Int) = "deck ${"AB"[d]}"
 
 @Composable
 fun DjScreen(s: DjUiState, latencyMs: Int, party: DjControls, onLoad: (Int) -> Unit, onAuto: () -> Unit, playing: Boolean = true,
-             eqName: String? = null, onEq: () -> Unit = {}) {
+             eqName: String? = null, onEq: () -> Unit = {}, loadArt: suspend (Track) -> ImageBitmap? = { null }) {
     // Controls wait for the engine: entering resets the mixer, so a touch before then would be lost.
     val enabled = s.mode == DjStatus.DJ && s.decks.size == 2
     val wide = DjUiLogic.wide(LocalConfiguration.current.screenWidthDp, LocalConfiguration.current.screenHeightDp)
@@ -77,7 +79,7 @@ fun DjScreen(s: DjUiState, latencyMs: Int, party: DjControls, onLoad: (Int) -> U
         // speaker gone, a call, another app: the engine is paused and nothing here would make a sound
         if (!playing) Button(onClick = { party.togglePause() }, modifier = Modifier.fillMaxWidth()) { Text("Paused · tap to resume") }
         if (!enabled) Text("Waiting for the mix in progress to finish…", style = MaterialTheme.typography.titleMedium)
-        s.decks.forEachIndexed { d, deck -> DeckWave(d, deck, latencyMs, running = playing) }
+        s.decks.forEachIndexed { d, deck -> DeckWave(d, deck, latencyMs, running = playing, loadArt) }
         if (enabled) {
             if (wide) {
                 Row(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -112,11 +114,12 @@ fun DjScreen(s: DjUiState, latencyMs: Int, party: DjControls, onLoad: (Int) -> U
 
 /** Header line plus the zoomed waveform around the heard position, with beat ticks; both decks share the time scale. */
 @Composable
-private fun DeckWave(d: Int, deck: DeckUi, latencyMs: Int, running: Boolean) {
+private fun DeckWave(d: Int, deck: DeckUi, latencyMs: Int, running: Boolean, loadArt: suspend (Track) -> ImageBitmap?) {
     val st = deck.status
     val t = deck.track
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         Text("AB"[d].toString(), style = MaterialTheme.typography.titleMedium)
+        CoverArt(t, 48.dp, loadArt)
         Text(t?.let { "${it.title} · ${it.artist}" } ?: "Empty", Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
         Text(deck.music?.let { m -> m.keyTonic.takeIf { it in 0..11 }?.let { MusicNotation.camelot(it, m.keyMinor) } } ?: MusicNotation.NONE)
         Text(DjUiLogic.effectiveBpm(deck.music?.bpm ?: 0.0, st.speed), Modifier.width(52.dp))
