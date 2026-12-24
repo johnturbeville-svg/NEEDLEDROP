@@ -53,6 +53,7 @@ class FakeAccess : TrackAccess {
     override suspend fun openFd(track: Track): Int? { openCalls += track.id; return if (track.id in unopenable) null else 7 }
     override suspend fun unreachableTracksWith(track: Track): Set<Long> = if (track.id in goneSource) goneSource else emptySet()
     override suspend fun extOf(trackId: Long) = "mp3"
+    override suspend fun zoomWaveform(track: Track): FloatArray? = null
 }
 
 class FakeSettings(boost: Boolean = false, beatmix: Boolean = true) : SettingsStore {
@@ -76,6 +77,23 @@ class PartyPlayerTest {
     fun startPlaysCurrentWithTargetGain() = runTest {
         player.start(PlayOrder.ByDateAdded(false))
         assertEquals(FakeEngine.Load("now", 1, 6.0, Edges(200.0, 0.5, 199.0, 190.0, false)), engine.loads.single())
+    }
+
+    @Test
+    fun resumeAfterDjPreloadsTheSongAfterTheLiveOne() = runTest {
+        player.start(PlayOrder.ByDateAdded(false))
+        queue.advance()  // DJ Mode made song 2 (the live deck's) current
+        player.resumeAfterDj(2)
+        assertEquals(FakeEngine.Load("next", 3, 6.0, Edges(200.0, 0.5, 199.0, 190.0, false)), engine.loads.last())
+        assertEquals(PartyPlayer.State.PLAYING, player.state)
+    }
+
+    @Test
+    fun resumeAfterDjWithNothingLivePlaysTheNextSong() = runTest {
+        player.start(PlayOrder.ByDateAdded(false))
+        player.resumeAfterDj(-1)
+        assertEquals("now", engine.loads.last().kind)
+        assertEquals(2L, engine.loads.last().token)
     }
 
     @Test
