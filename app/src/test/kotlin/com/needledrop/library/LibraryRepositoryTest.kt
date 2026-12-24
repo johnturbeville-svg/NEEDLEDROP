@@ -259,6 +259,41 @@ class LibraryRepositoryTest {
     }
 
     @Test
+    fun overridesSurviveReanalysis() = runTest {
+        repo.addSource(SRC, SourceKind.FOLDER, "Music")
+        add("a.mp3", "fp-a")
+        repo.rescan()
+        val id = repo.tracks().first().single().id
+        repo.analyzeNow(id)
+        repo.analyzeFullNow(id)
+        repo.saveOverride(TrackOverrideEntity(id, bpm = 128.0, keyTonic = 4, keyMinor = false, gridFixed = true))
+        repo.analyzeFullNow(id)
+        repo.rescan()
+        val m = repo.musicFor(id)!!
+        assertEquals(128.0, m.bpm, 0.0)
+        assertEquals(4, m.keyTonic)
+        assertEquals(1.0, m.steadiness, 0.0)
+        val t = repo.tracks().first().single()
+        assertEquals(128.0, t.bpm)
+        assertEquals(4, t.keyTonic)
+        assertEquals(false, t.keyMinor)
+        repo.clearOverride(id)
+        assertEquals(124.0, repo.musicFor(id)!!.bpm, 0.0)
+        assertEquals(9, repo.tracks().first().single().keyTonic)
+    }
+
+    @Test
+    fun removingASourceDeletesItsOverrides() = runTest {
+        repo.addSource(SRC, SourceKind.FOLDER, "Music")
+        add("a.mp3", "fp-a")
+        repo.rescan()
+        val id = repo.tracks().first().single().id
+        repo.saveOverride(TrackOverrideEntity(id, cueSec = 3.0))
+        repo.removeSource(SRC)
+        assertEquals(null, repo.overrideFor(id))
+    }
+
+    @Test
     fun removeSourceDropsItsTracks() = runTest {
         repo.addSource(SRC, SourceKind.FOLDER, "Music")
         add("a.mp3", "fp-a")

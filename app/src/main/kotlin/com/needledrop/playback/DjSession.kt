@@ -226,7 +226,7 @@ class DjSession(
     /** Loads at the cue point plus the speaker delay, so a deck started on the beat heard lands on it. */
     private suspend fun load(d: Int, t: Track): Boolean {
         val p = access.prepare(t, queue) { computeGainDb(it, settings.targetLufs()) } ?: return false
-        val cue = cueSec(p.analysis, p.music)
+        val cue = p.cueOverride ?: cueSec(p.analysis, p.music)
         if (!engine.djLoad(d, p.fd, p.ext, p.gainDb, p.edges, t.id, cue + latencyMs() / 1000.0)) return false
         slots[d] = Slot(t, p.analysis, p.music, access.zoomWaveform(t), cue)
         return true
@@ -235,7 +235,7 @@ class DjSession(
     private suspend fun slotFor(t: Track): Slot? {
         val a = access.analysisFor(t.id) ?: return null
         val m = access.musicFor(t.id)?.takeIf { !it.failed && it.bpm > 0 }
-        return Slot(t, a, m, access.zoomWaveform(t), cueSec(a, m))
+        return Slot(t, a, m, access.zoomWaveform(t), access.overrideFor(t.id)?.cueSec ?: cueSec(a, m))
     }
 
     private fun clear(token: Long) {

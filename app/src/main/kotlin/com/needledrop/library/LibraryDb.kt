@@ -105,6 +105,20 @@ data class PlaylistEntity(
 data class PlaylistTrackEntity(val playlistId: Long, val position: Int, val trackId: Long)
 
 /** A track joined with its source's mount state. */
+/** A DJ's hand fixes to a song (Fix sheet). Null fields keep the analysis; kept across re-analysis and rescans. */
+@Entity(tableName = "track_overrides")
+data class TrackOverrideEntity(
+    @PrimaryKey val trackId: Long,
+    val bpm: Double? = null,
+    val firstBeatSec: Double? = null,
+    val downbeatPhase: Int? = null,
+    val keyTonic: Int? = null,
+    val keyMinor: Boolean? = null,
+    val cueSec: Double? = null,
+    /** The grid was fixed by hand: trusted for beatmixing (steadiness 1.0). */
+    val gridFixed: Boolean = false,
+)
+
 data class TrackRow(
     val id: Long, val uri: String, val relPath: String, val ext: String, val title: String, val artist: String,
     val album: String, val year: Int?, val genre: String?, val durationMs: Long, val dateAddedMs: Long,
@@ -131,9 +145,11 @@ interface LibraryDao {
     @Query(
         "SELECT t.id, t.uri, t.relPath, t.ext, t.title, t.artist, t.album, t.year, t.genre, t.durationMs, " +
             "t.dateAddedMs, t.present, s.mounted, " +
-            "CASE WHEN m.failed = 0 AND m.bpm > 0 THEN m.bpm END AS bpm, " +
-            "CASE WHEN m.failed = 0 AND m.keyTonic >= 0 THEN m.keyTonic END AS keyTonic, m.keyMinor " +
-            "FROM tracks t JOIN sources s ON s.id = t.sourceId LEFT JOIN music_analysis m ON m.trackId = t.id",
+            "COALESCE(o.bpm, CASE WHEN m.failed = 0 AND m.bpm > 0 THEN m.bpm END) AS bpm, " +
+            "COALESCE(o.keyTonic, CASE WHEN m.failed = 0 AND m.keyTonic >= 0 THEN m.keyTonic END) AS keyTonic, " +
+            "COALESCE(o.keyMinor, m.keyMinor) AS keyMinor " +
+            "FROM tracks t JOIN sources s ON s.id = t.sourceId LEFT JOIN music_analysis m ON m.trackId = t.id " +
+            "LEFT JOIN track_overrides o ON o.trackId = t.id",
     )
     fun trackRows(): Flow<List<TrackRow>>
 
@@ -148,6 +164,11 @@ interface LibraryDao {
     @Query("SELECT COUNT(*) FROM tracks") fun trackCount(): Flow<Int>
     @Query("DELETE FROM analysis WHERE trackId NOT IN (SELECT id FROM tracks)") suspend fun deleteOrphanAnalysis()
     @Query("DELETE FROM music_analysis WHERE trackId NOT IN (SELECT id FROM tracks)") suspend fun deleteOrphanMusic()
+
+    @Query("SELECT * FROM track_overrides WHERE trackId = :id") suspend fun override(id: Long): TrackOverrideEntity?
+    @Upsert suspend fun upsertOverride(o: TrackOverrideEntity)
+    @Query("DELETE FROM track_overrides WHERE trackId = :id") suspend fun deleteOverride(id: Long)
+    @Query("DELETE FROM track_overrides WHERE trackId NOT IN (SELECT id FROM tracks)") suspend fun deleteOrphanOverrides()
 
     @Upsert suspend fun upsertMusic(m: MusicAnalysisEntity)
     @Query("SELECT * FROM music_analysis WHERE trackId = :id") suspend fun music(id: Long): MusicAnalysisEntity?
@@ -171,8 +192,9 @@ interface LibraryDao {
 }
 
 @Database(
-    entities = [SourceEntity::class, TrackEntity::class, AnalysisEntity::class, MusicAnalysisEntity::class, PlaylistEntity::class, PlaylistTrackEntity::class],
-    version = 3,
+    entities = [SourceEntity::class, TrackEntity::class, AnalysisEntity::class, MusicAnalysisEntity::class, PlaylistEntity::class,
+        PlaylistTrackEntity::class, TrackOverrideEntity::class],
+    version = 4,
     exportSchema = true,
 )
 abstract class LibraryDb : RoomDatabase() {
@@ -181,6 +203,17 @@ abstract class LibraryDb : RoomDatabase() {
 
 /** A music row from before v3 for a song with a tempo: re-run the full pass to find its downbeat (alias m). */
 const val NEEDS_DOWNBEAT = "(m.failed = 0 AND m.bpm > 0 AND m.downbeatPhase IS NULL)"
+
+/** v3 (DJ Mode) -> v4: the DJ's song fixes. */
+val MIGRATION_3_4 = object : Migration(3, 4) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL(
+            "CREATE TABLE IF NOT EXISTS `track_overrides` (`trackId` INTEGER NOT NULL, `bpm` REAL, `firstBeatSec` REAL, " +
+                "`downbeatPhase` INTEGER, `keyTonic` INTEGER, `keyMinor` INTEGER, `cueSec` REAL, `gridFixed` INTEGER NOT NULL, " +
+                "PRIMARY KEY(`trackId`))",
+        )
+    }
+}
 
 /** v2 (Beatmix v0.2.0) -> v3: downbeat columns. Existing rows stay; NULL queues songs with a tempo for a top-up. */
 val MIGRATION_2_3 = object : Migration(2, 3) {

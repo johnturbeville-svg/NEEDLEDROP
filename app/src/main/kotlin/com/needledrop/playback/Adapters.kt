@@ -2,6 +2,7 @@ package com.needledrop.playback
 
 import android.content.Context
 import com.needledrop.domain.AutoPick
+import com.needledrop.library.TrackOverrideEntity
 import com.needledrop.domain.Track
 import com.needledrop.domain.VolumeSettings
 import com.needledrop.engine.NativeEngine
@@ -17,6 +18,9 @@ class LibraryTrackAccess(private val repo: LibraryRepository, private val files:
     override suspend fun openFd(track: Track) = files.openFd(track.uri)
     override suspend fun extOf(trackId: Long) = repo.extOf(trackId)
     override suspend fun unreachableTracksWith(track: Track) = repo.unreachableTracksWith(track.id)
+    override suspend fun overrideFor(trackId: Long) = repo.overrideFor(trackId)
+    override suspend fun saveOverride(o: TrackOverrideEntity) = repo.saveOverride(o)
+    override suspend fun clearOverride(trackId: Long) = repo.clearOverride(trackId)
     override suspend fun zoomWaveform(track: Track): FloatArray? = withContext(Dispatchers.IO) {
         val ext = repo.extOf(track.id) ?: return@withContext null
         files.openFd(track.uri)?.let { NativeEngine.zoomWaveform(it, ext, DjSession.WAVEFORM_POINTS_PER_SEC) }

@@ -55,6 +55,7 @@ class LibraryRepository(
             dao.deleteSource(s.id)
             dao.deleteOrphanAnalysis()
             dao.deleteOrphanMusic()
+            dao.deleteOrphanOverrides()
         }
     }
 
@@ -192,7 +193,12 @@ class LibraryRepository(
 
     suspend fun pendingAnalysis(limit: Int): List<Long> = dao.pendingAnalysis(limit)
 
-    suspend fun musicFor(trackId: Long): MusicAnalysisEntity? = dao.music(trackId)
+    /** Full-pass result with the DJ's fixes laid over it. */
+    suspend fun musicFor(trackId: Long): MusicAnalysisEntity? = Overrides.merge(trackId, dao.music(trackId), dao.override(trackId))
+
+    suspend fun overrideFor(trackId: Long): TrackOverrideEntity? = dao.override(trackId)
+    suspend fun saveOverride(o: TrackOverrideEntity) = dao.upsertOverride(o)
+    suspend fun clearOverride(trackId: Long) = dao.deleteOverride(trackId)
 
     /** Second pass (beats, key, chords, waveform). Null if unreadable right now or undecodable. */
     suspend fun analyzeFullNow(trackId: Long): MusicAnalysisEntity? {

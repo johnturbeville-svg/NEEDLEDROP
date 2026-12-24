@@ -8,6 +8,7 @@ import com.needledrop.library.AndroidFileAccess
 import com.needledrop.library.LibraryDb
 import com.needledrop.library.MIGRATION_1_2
 import com.needledrop.library.MIGRATION_2_3
+import com.needledrop.library.MIGRATION_3_4
 import com.needledrop.library.LibraryRepository
 import com.needledrop.playback.PartyController
 import com.needledrop.playback.PrefsSettingsStore
@@ -16,7 +17,7 @@ import com.needledrop.playback.PrefsSettingsStore
 class AppGraph private constructor(context: Context) {
     private val app = context.applicationContext
 
-    val db: LibraryDb = Room.databaseBuilder(app, LibraryDb::class.java, "library.db").addMigrations(MIGRATION_1_2, MIGRATION_2_3).build()
+    val db: LibraryDb = Room.databaseBuilder(app, LibraryDb::class.java, "library.db").addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4).build()
 
     val files = AndroidFileAccess(app)
 

@@ -10,6 +10,7 @@ import com.needledrop.domain.engine.EngineEvent
 import com.needledrop.engine.NativeEngine
 import com.needledrop.library.AnalysisEntity
 import com.needledrop.library.MusicAnalysisEntity
+import com.needledrop.library.TrackOverrideEntity
 
 /** What the player needs from the library. */
 interface TrackAccess {
@@ -24,6 +25,10 @@ interface TrackAccess {
     suspend fun unreachableTracksWith(track: Track): Set<Long>
     /** DJ deck waveform: peak per 10 ms of the whole song, or null if it can't be read. */
     suspend fun zoomWaveform(track: Track): FloatArray?
+    /** The DJ's fixes ([musicFor] already includes the grid and key ones). */
+    suspend fun overrideFor(trackId: Long): TrackOverrideEntity?
+    suspend fun saveOverride(o: TrackOverrideEntity)
+    suspend fun clearOverride(trackId: Long)
 }
 
 interface SettingsStore {
@@ -38,7 +43,7 @@ internal fun SettingsStore.targetLufs() = if (partyBoost) PartyPlayer.PARTY_BOOS
 
 /** A song ready for the engine. music is the full-pass result only when it found a tempo. */
 internal class Prepared(val fd: Int, val ext: String, val gainDb: Double, val edges: Edges,
-                        val analysis: AnalysisEntity, val music: MusicAnalysisEntity?)
+                        val analysis: AnalysisEntity, val music: MusicAnalysisEntity?, val cueOverride: Double? = null)
 
 /** Analyzes just in time and opens the file; null if it can't be played (a whole gone source is discarded). */
 internal suspend fun TrackAccess.prepare(t: Track, queue: PartyQueue, gainDb: (lufs: Double) -> Double): Prepared? {
@@ -49,10 +54,11 @@ internal suspend fun TrackAccess.prepare(t: Track, queue: PartyQueue, gainDb: (l
         return null
     }
     val m = musicFor(t.id)?.takeIf { !it.failed && it.bpm > 0 }
-    val edges = Edges(a.durationSec, a.leadingSilenceSec, a.endOfAudioSec, a.fadeStartSec, a.coldEnding,
+    val cue = overrideFor(t.id)?.cueSec?.coerceIn(0.0, a.durationSec)  // a set cue is where the song starts
+    val edges = Edges(a.durationSec, cue ?: a.leadingSilenceSec, a.endOfAudioSec, a.fadeStartSec, a.coldEnding,
         bpm = m?.bpm ?: 0.0, firstBeatSec = (m?.firstBeatSec ?: 0.0).coerceAtLeast(0.0), steadiness = m?.steadiness ?: 0.0, hasGrid = m != null,
         downbeatPhase = m?.downbeatPhase?.takeIf { it in 0..3 } ?: -1)
-    return Prepared(fd, ext, gainDb(a.integratedLufs), edges, a, m)
+    return Prepared(fd, ext, gainDb(a.integratedLufs), edges, a, m, cue)
 }
 
 /**

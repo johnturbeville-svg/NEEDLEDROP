@@ -9,6 +9,8 @@ import com.needledrop.domain.engine.EngineApi
 import com.needledrop.domain.engine.EngineEvent
 import com.needledrop.library.AnalysisEntity
 import com.needledrop.library.MusicAnalysisEntity
+import com.needledrop.library.Overrides
+import com.needledrop.library.TrackOverrideEntity
 import org.junit.Assert.assertFalse
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
@@ -54,7 +56,11 @@ class FakeAccess : TrackAccess {
     val goneSource = mutableSetOf<Long>()
     val openCalls = mutableListOf<Long>()
     val music = mutableMapOf<Long, MusicAnalysisEntity>()
-    override suspend fun musicFor(trackId: Long) = music[trackId]
+    val overrides = mutableMapOf<Long, TrackOverrideEntity>()
+    override suspend fun musicFor(trackId: Long) = Overrides.merge(trackId, music[trackId], overrides[trackId])
+    override suspend fun overrideFor(trackId: Long) = overrides[trackId]
+    override suspend fun saveOverride(o: TrackOverrideEntity) { overrides[o.trackId] = o }
+    override suspend fun clearOverride(trackId: Long) { overrides.remove(trackId) }
     override suspend fun analysisFor(trackId: Long) = analyses[trackId]
     override suspend fun analyzeNow(trackId: Long): AnalysisEntity? { jitCalls += trackId; return jit[trackId]?.also { analyses[trackId] = it } }
     override suspend fun openFd(track: Track): Int? { openCalls += track.id; return if (track.id in unopenable) null else 7 }
@@ -86,6 +92,13 @@ class PartyPlayerTest {
     fun startPlaysCurrentWithTargetGain() = runTest {
         player.start(PlayOrder.ByDateAdded(false))
         assertEquals(FakeEngine.Load("now", 1, 6.0, Edges(200.0, 0.5, 199.0, 190.0, false)), engine.loads.single())
+    }
+
+    @Test
+    fun cueOverrideBecomesPartyStart() = runTest {
+        access.overrides[1] = TrackOverrideEntity(1, cueSec = 12.0)
+        player.start(PlayOrder.ByDateAdded(false))
+        assertEquals(12.0, engine.loads.single().edges.leadingSilenceSec, 0.0)
     }
 
     @Test

@@ -10,6 +10,7 @@ import com.needledrop.domain.engine.Edges
 import com.needledrop.domain.engine.EngineEvent
 import com.needledrop.library.AnalysisEntity
 import com.needledrop.library.MusicAnalysisEntity
+import com.needledrop.library.TrackOverrideEntity
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.advanceUntilIdle
@@ -68,6 +69,14 @@ class DjSessionTest {
         dj.enter()
         engine.status = DjStatus(DjStatus.DJ, listOf(deck(1, 10.0, playing = true, live = true, gain = 1.0), deck(-1)))
         dj.pump(listOf(EngineEvent.DjEntered(1)))
+    }
+
+    @Test
+    fun cueOverrideWinsOnLoad() = runTest {
+        access.overrides[2] = TrackOverrideEntity(2, cueSec = 12.0)
+        entered()  // loads song 2 on deck B
+        assertEquals(12.0 + 0.15, engine.loads.single().startSec, 1e-9)
+        assertEquals(12.0, dj.state.value.decks[1].cueSec, 1e-9)
     }
 
     @Test
