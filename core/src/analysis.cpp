@@ -174,4 +174,25 @@ std::optional<FullAnalysis> analyzeFull(Decoder& d) {
   return r;
 }
 
+std::vector<float> zoomWaveform(Decoder& d, int pointsPerSec) {
+  std::vector<float> w;
+  const int rate = d.sampleRate();
+  if (rate <= 0 || pointsPerSec <= 0) return w;
+  const int64_t window = std::max<int64_t>(1, rate / pointsPerSec);
+  const auto maxFrames = static_cast<int64_t>(kMaxFullAnalysisSec * rate);
+  std::vector<float> buf(8192 * 2);
+  float peak = 0;
+  int64_t total = 0;
+  while (total < maxFrames) {
+    const int64_t n = d.read(buf.data(), std::min<int64_t>(8192, maxFrames - total));
+    if (n <= 0) break;
+    for (int64_t i = 0; i < n; ++i, ++total) {
+      peak = std::max(peak, std::min(1.0f, std::fabs(0.5f * (buf[2 * i] + buf[2 * i + 1]))));
+      if (total % window == window - 1) { w.push_back(peak); peak = 0; }
+    }
+  }
+  if (total % window != 0) w.push_back(peak);
+  return w;
+}
+
 }  // namespace nd

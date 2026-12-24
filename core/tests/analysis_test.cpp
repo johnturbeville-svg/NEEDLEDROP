@@ -100,3 +100,11 @@ TEST(FullAnalysis, over20MinutesOnlyGetsWaveform) {
   EXPECT_EQ(r->key.tonic, -1);
   EXPECT_TRUE(r->chords.empty());
 }
+
+TEST(AnalysisTest, zoomWaveformMarksClicks) {
+  VectorDecoder d(clickTrack(evenBeats(120, 0.25, 5), 5, kRate), kRate);
+  const auto w = nd::zoomWaveform(d, 100);
+  ASSERT_NEAR(static_cast<double>(w.size()), 500.0, 1.0);
+  for (int i = 25; i < 500; i += 50) EXPECT_GE(w[i], 0.3f) << i;
+  for (int i = 50; i < 500; i += 50) EXPECT_LE(w[i], 0.01f) << i;
+}

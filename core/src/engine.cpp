@@ -78,10 +78,15 @@ struct Engine::Impl {
   int clickGenSeen = 0;
   int64_t nextClick = 0, clickAge = -1;
   std::atomic<int64_t> framesOut{0};
+  // set recording
+  static constexpr double kRecordRingSec = 4.0;
+  StereoRing record;
+  std::atomic<bool> recording{false};
+  std::atomic<int64_t> recordDropped{0};
   float mixBuf[kMaxBlock * 2];
   float voiceBuf[kMaxBlock * 2];
 
-  Impl(int r, bool t) : rate(r), threaded(t), limiter(r) {}
+  Impl(int r, bool t) : rate(r), threaded(t), limiter(r), record(static_cast<size_t>(kRecordRingSec * r)) {}
 
   // ---- control side ----
   Voice* makeVoice(std::unique_ptr<Decoder> d, double gainDb, const EdgeAnalysis& e, int64_t token,
@@ -332,6 +337,10 @@ struct Engine::Impl {
     const float mg = masterGain.load();
     for (int i = 0; i < frames * 2; ++i) out[i] *= mg;
     limiter.process(out, frames);
+    if (recording.load(std::memory_order_relaxed)) {
+      const size_t put = record.write(out, static_cast<size_t>(frames));
+      if (put < static_cast<size_t>(frames)) recordDropped.fetch_add(static_cast<int64_t>(frames) - static_cast<int64_t>(put));
+    }
   }
 };
 
@@ -496,6 +505,22 @@ int Engine::clickFrames(int64_t* out, int max) {
   while (n < max && impl_->clicks.pop(out[n])) ++n;
   return n;
 }
+
+void Engine::startRecording() {
+  float scratch[256 * 2];
+  while (impl_->record.read(scratch, 256) > 0) {
+  }
+  impl_->recordDropped.store(0);
+  impl_->recording.store(true);
+}
+
+void Engine::stopRecording() { impl_->recording.store(false); }
+
+int Engine::recordedFrames(float* out, int max) {
+  return max > 0 ? static_cast<int>(impl_->record.read(out, static_cast<size_t>(max))) : 0;
+}
+
+int64_t Engine::recordDroppedFrames() const { return impl_->recordDropped.load(); }
 
 int64_t Engine::framesRendered() const { return impl_->framesOut.load(std::memory_order_acquire); }
 

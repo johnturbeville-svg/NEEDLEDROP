@@ -55,6 +55,12 @@ class Engine {
   // Output-frame index of each click rendered since startClicks, oldest first; returns how many were written.
   int clickFrames(int64_t* out, int max);
   int64_t framesRendered() const;  // total output frames rendered (audio clock)
+  // Set recording: the final output (after the limiter) is copied into a 4 s ring the control side drains.
+  // A full ring drops audio from the recording, never blocks the audio thread.
+  void startRecording();
+  void stopRecording();
+  int recordedFrames(float* outStereo, int maxFrames);  // drains up to maxFrames; returns how many
+  int64_t recordDroppedFrames() const;                  // since startRecording
 
   void render(float* outStereo, int frames);  // real-time safe when threaded
   bool pollEvent(EngineEvent& ev);
