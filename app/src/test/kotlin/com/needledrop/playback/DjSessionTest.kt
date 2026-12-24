@@ -97,10 +97,8 @@ class DjSessionTest {
 
     @Test
     fun fixThisIsTheOneUsesHeardPosition() = runTest {
-        gridOnB()
-        engine.status = DjStatus(DjStatus.DJ, listOf(deck(1, 10.0, playing = true, live = true, gain = 1.0), deck(2, 10.65, playing = true)))
-        dj.pump(emptyList())
-        dj.fixThisIsTheOne(1)  // heard = 10.65 - 0.15 latency = 10.5 s
+        gridOnB()  // the session last saw deck B at 10.55 s; the tap captured a fresher position
+        dj.fixThisIsTheOne(1, token = 2, heardSec = 10.5)
         val (g, steadiness) = engine.grids[1]!!
         assertEquals(100.0, g.bpm, 1e-9)
         assertEquals(0.3, g.firstBeatSec, 1e-9)  // 10.5 - 17 beats of 0.6 s
@@ -111,10 +109,8 @@ class DjSessionTest {
 
     @Test
     fun fixCueHereSnapsToBeat() = runTest {
-        gridOnB()  // heard 10.40 s; beats every 0.6 s from 0.2 -> 10.4 is a beat
-        engine.status = DjStatus(DjStatus.DJ, listOf(deck(1, 10.0, playing = true, live = true, gain = 1.0), deck(2, 10.62, playing = true)))
-        dj.pump(emptyList())  // heard 10.47 -> nearest beat 10.4
-        dj.fixCueHere(1)
+        gridOnB()  // beats every 0.6 s from 0.2 -> 10.4 is a beat
+        dj.fixCueHere(1, token = 2, heardSec = 10.47)  // nearest beat 10.4
         assertEquals(10.4, access.overrides[2]!!.cueSec!!, 1e-9)
         assertEquals(10.4, dj.state.value.decks[1].cueSec, 1e-9)
         assertTrue(engine.grids.isEmpty())
@@ -136,7 +132,7 @@ class DjSessionTest {
     fun fixResetClearsOverride() = runTest {
         gridOnB()
         dj.fixDouble(1)
-        dj.fixCueHere(1)
+        dj.fixCueHere(1, token = 2, heardSec = 10.4)
         dj.fixReset(1)
         assertNull(access.overrides[2])
         assertEquals(SongFix.Grid(100.0, 0.2, 1) to 0.8, engine.grids[1])
@@ -148,7 +144,7 @@ class DjSessionTest {
         entered()
         engine.status = DjStatus(DjStatus.DJ, listOf(deck(1, 10.0, playing = true, live = true, gain = 1.0), deck(2, 10.55, playing = true)))
         dj.pump(emptyList())
-        dj.fixBpm(1, 120.0)  // heard 10.4 s
+        dj.fixBpm(1, 120.0, token = 2, heardSec = 10.4)
         val (g, steadiness) = engine.grids[1]!!
         assertEquals(120.0, g.bpm, 1e-9)
         assertEquals(0.4, g.firstBeatSec, 1e-9)
@@ -157,11 +153,42 @@ class DjSessionTest {
     }
 
     @Test
+    fun aFixForASongNoLongerOnTheDeckIsDropped() = runTest {
+        gridOnB()
+        dj.fixThisIsTheOne(1, token = 7, heardSec = 10.5)  // tapped on song 7, which was replaced before the fix ran
+        dj.fixCueHere(1, token = 7, heardSec = 10.5)
+        assertNull(access.overrides[2])
+        assertTrue(engine.grids.isEmpty())
+    }
+
+    @Test
+    fun heardPositionIsTheEnginePositionLessTheSpeakerDelay() =
+        assertEquals(10.3, DjSession.heardSec(deck(2, 10.55, playing = true), latencyMs = 250), 1e-9)
+
+    @Test
     fun cueOverrideWinsOnLoad() = runTest {
         access.overrides[2] = TrackOverrideEntity(2, cueSec = 12.0)
         entered()  // loads song 2 on deck B
         assertEquals(12.0 + 0.15, engine.loads.single().startSec, 1e-9)
         assertEquals(12.0, dj.state.value.decks[1].cueSec, 1e-9)
+    }
+
+    @Test
+    fun cancellingLastCallBringsTheFadedDeckBack() = runTest {
+        for (cancelAt in listOf(16_000L, 40_000L)) {  // mid-fade, and after the deck has faded right out
+            entered()
+            engine.status = DjStatus(DjStatus.DJ, listOf(deck(1, 10.0, playing = true, live = true, gain = 1.0), deck(2, playing = true)))
+            dj.pump(emptyList())
+            now = 1_000
+            dj.lastCall(fadeOthers = true, faders = listOf(1f, 0.8f))
+            for (t in 2_000L..cancelAt step 1_000) { now = t; dj.pump(emptyList()) }
+            dj.cancelLastCall(faders = listOf(1f, 0.8f))
+            assertEquals(1 to 0.8f, engine.faders.last())
+            now += 1_000
+            dj.pump(emptyList())
+            assertEquals(1 to 0.8f, engine.faders.last())  // the ramp stays stopped
+            dj.pump(listOf(EngineEvent.DjExited(1)))
+        }
     }
 
     @Test

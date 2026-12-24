@@ -39,6 +39,12 @@ const uint32_t kMaxBitDepth = 32;			// max allowed bit depth is 32
 
 
 // prototypes
+// Needledrop patch: bits left in the packet, so attacker-sized reads can be refused (see third_party/README.md).
+static uint32_t BitsLeft( const BitBuffer * b )
+{
+	int64_t n = (int64_t)(b->end - b->cur) * 8 - (int64_t)b->bitIndex;
+	return n > 0 ? (uint32_t) n : 0;
+}
 static void Zero16( int16_t * buffer, uint32_t numItems, uint32_t stride );
 static void Zero24( uint8_t * buffer, uint32_t numItems, uint32_t stride );
 static void Zero32( int32_t * buffer, uint32_t numItems, uint32_t stride );
@@ -225,6 +231,7 @@ int32_t ALACDecoder::Decode( BitBuffer * bits, uint8_t * sampleBuffer, uint32_t 
 			case ID_LFE:
 			{
 				// mono/LFE channel
+				RequireAction( channelIndex < numChannels, status = kALAC_ParamError; goto Exit; );  // Needledrop patch
 				elementInstanceTag = BitBufferReadSmall( bits, 4 );
 				mActiveElements |= (1u << elementInstanceTag);
 
@@ -252,6 +259,7 @@ int32_t ALACDecoder::Decode( BitBuffer * bits, uint8_t * sampleBuffer, uint32_t 
 					numSamples  = BitBufferRead( bits, 16 ) << 16;
 					numSamples |= BitBufferRead( bits, 16 );
 				}
+				RequireAction( numSamples <= mConfig.frameLength, status = kALAC_ParamError; goto Exit; );  // Needledrop patch
 
 				if ( escapeFlag == 0 )
 				{
@@ -274,6 +282,7 @@ int32_t ALACDecoder::Decode( BitBuffer * bits, uint8_t * sampleBuffer, uint32_t 
 					// if shift active, skip the the shift buffer but remember where it starts
 					if ( bytesShifted != 0 )
 					{
+						RequireAction( BitsLeft( bits ) >= (bytesShifted * 8) * numSamples, status = kALAC_ParamError; goto Exit; );  // Needledrop patch
 						shiftBits = *bits;
 						BitBufferAdvance( bits, (bytesShifted * 8) * numSamples ); 
 					}
@@ -299,6 +308,7 @@ int32_t ALACDecoder::Decode( BitBuffer * bits, uint8_t * sampleBuffer, uint32_t 
 					//Assert( bytesShifted == 0 );
 
 					// uncompressed frame, copy data into the mix buffer to use common output code
+					RequireAction( BitsLeft( bits ) >= chanBits * numSamples, status = kALAC_ParamError; goto Exit; );  // Needledrop patch
 					shift = 32 - chanBits;
 					if ( chanBits <= 16 )
 					{
@@ -403,6 +413,7 @@ int32_t ALACDecoder::Decode( BitBuffer * bits, uint8_t * sampleBuffer, uint32_t 
 					numSamples  = BitBufferRead( bits, 16 ) << 16;
 					numSamples |= BitBufferRead( bits, 16 );
 				}
+				RequireAction( numSamples <= mConfig.frameLength, status = kALAC_ParamError; goto Exit; );  // Needledrop patch
 
 				if ( escapeFlag == 0 )
 				{
@@ -434,6 +445,7 @@ int32_t ALACDecoder::Decode( BitBuffer * bits, uint8_t * sampleBuffer, uint32_t 
 					if ( bytesShifted != 0 )
 					{
 						shiftBits = *bits;
+						RequireAction( BitsLeft( bits ) >= (bytesShifted * 8) * 2 * numSamples, status = kALAC_ParamError; goto Exit; );  // Needledrop patch
 						BitBufferAdvance( bits, (bytesShifted * 8) * 2 * numSamples );
 					}
 
@@ -475,6 +487,7 @@ int32_t ALACDecoder::Decode( BitBuffer * bits, uint8_t * sampleBuffer, uint32_t 
 
 					// uncompressed frame, copy data into the mix buffers to use common output code
 					chanBits = mConfig.bitDepth;
+					RequireAction( BitsLeft( bits ) >= 2 * chanBits * numSamples, status = kALAC_ParamError; goto Exit; );  // Needledrop patch
 					shift = 32 - chanBits;
 					if ( chanBits <= 16 )
 					{

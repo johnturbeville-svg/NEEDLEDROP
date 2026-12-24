@@ -13,7 +13,7 @@ become bug tasks before the next plan.
 ## Before you start
 
 - Add to a music folder and let the full analysis finish: an AAC `.m4a` (iTunes purchase or ripped), an ALAC
-  `.m4a` (Apple Lossless rip), an `.opus`, an Opus file renamed to `.ogg`, a raw `.aac` (ADTS) file, a song
+  `.m4a` (Apple Lossless rip), an `.opus`, an Opus file renamed to `.ogg`, a raw `.aac` (ADTS) file, an HE-AAC file, a song
   under 30 s, a song with embedded cover art, a folder holding `folder.jpg` with untagged songs, a song with
   neither, and a dance track whose BPM shows half or double what you hear.
 - Record a short DJ set (DJ Mode → REC → STOP REC) so a recording exists.
@@ -26,6 +26,7 @@ become bug tasks before the next plan.
 | 3 | **Opus `.opus`**: same as row 1. | | |
 | 4 | **Opus saved as `.ogg`**: same as row 1. | | |
 | 5 | **`.aac` (ADTS)**: plays and gets a BPM and key. | | |
+| 5b | **HE-AAC** (an ADTS `.aac` or `.m4a` saved as HE-AAC / AAC+, e.g. a 48–64 kbps export): plays at the right pitch and speed, its length in the library matches other players, and its BPM is not half the real tempo. | | |
 | 6 | The set recording shows in the library and plays when picked by hand. It never comes up in shuffle, keep-going or a DJ deck's auto-load (play a few hours' worth of skips). | | |
 | 7 | The under-30 s song never auto-plays with the 45 s setting. Picked by hand, it plays. In a playlist, it plays. | | |
 | 8 | EQ: make **Beach** (+6 dB at 60 Hz, Mono on) on speaker 1 and leave speaker 2 on **Flat**. Switching between the speakers loads each one's preset by itself. Switching presets and dragging sliders while music plays never clicks or pops. | | |

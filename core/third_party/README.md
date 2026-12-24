@@ -27,3 +27,8 @@ All GPLv3-compatible. Copied unmodified except where noted.
   (APSL) applies to none of the vendored files and is not included.
 - The decoder is built into the app (fallback for phones whose MediaCodec has no ALAC decoder); the encoder sources
   (ALACEncoder.cpp, *_enc.c) are compiled into the core tests only, for the round-trip test.
+- **Patched** (`ALACDecoder.cpp`, lines marked "Needledrop patch"): the upstream decoder trusts sizes read from the
+  bitstream, so a malformed file could write past its buffers. Added checks refuse a packet whose partial-frame
+  sample count exceeds the frame length, whose mono elements outnumber the channels, or whose uncompressed samples or
+  shift buffer would run past the packet. Tests: `Alac.*Refused` in `core/tests/alac_test.cpp` (run them in the
+  sanitizer build).

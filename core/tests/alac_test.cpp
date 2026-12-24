@@ -106,3 +106,64 @@ TEST(Alac, BadCookieReturnsNull) {
   const uint8_t tiny[3] = {1, 2, 3};
   EXPECT_EQ(nd::AlacPacketDecoder::create(tiny, sizeof tiny), nullptr);
 }
+
+// ---- Malformed packets (untrusted files): each must be refused without touching memory outside the buffers ----
+namespace {
+
+// ALACSpecificConfig: 4096 frames, version 0, `bits`-bit, pb 40, mb 10, kb 14, `channels`, maxRun 255, 44.1 kHz.
+std::vector<uint8_t> cookieFor(int bits, int channels) {
+  return {0, 0, 0x10, 0, 0, static_cast<uint8_t>(bits), 40, 10, 14, static_cast<uint8_t>(channels), 0, 255,
+          0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xAC, 0x44};
+}
+
+struct BitWriter {
+  std::vector<uint8_t> bytes;
+  size_t bit = 0;
+  void put(uint32_t v, int n) {
+    for (int i = n - 1; i >= 0; --i, ++bit) {
+      if (bit / 8 >= bytes.size()) bytes.push_back(0);
+      if ((v >> i) & 1) bytes[bit / 8] |= static_cast<uint8_t>(0x80 >> (bit % 8));
+    }
+  }
+  // A single-channel element header: tag, instance 0, 12 unused zero bits, partial-frame and escape flags.
+  void sce(bool partial, uint32_t samples) {
+    put(0, 3);
+    put(0, 4);
+    put(0, 12);
+    put((partial ? 8u : 0u) | 1u, 4);  // escape: uncompressed samples follow
+    if (partial) put(samples, 32);
+  }
+};
+
+int decodeWith(const std::vector<uint8_t>& cookie, const std::vector<uint8_t>& pkt) {
+  auto d = nd::AlacPacketDecoder::create(cookie.data(), cookie.size());
+  if (!d) return -2;
+  std::vector<float> out(kFrames * 2);
+  return d->decode(pkt.data(), pkt.size(), out.data(), kFrames);
+}
+
+}  // namespace
+
+TEST(Alac, PartialFrameLongerThanTheFrameIsRefused) {
+  BitWriter w;
+  w.sce(true, 8192);  // twice the cookie's 4096 frames
+  w.bytes.resize(20000, 0);
+  EXPECT_EQ(-1, decodeWith(cookieFor(16, 1), w.bytes));
+}
+
+TEST(Alac, EscapeSamplesPastThePacketAreRefused) {
+  BitWriter w;
+  w.sce(false, 0);  // 4096 uncompressed 16-bit samples announced, 16 bytes given
+  w.bytes.resize(16, 0);
+  EXPECT_EQ(-1, decodeWith(cookieFor(16, 1), w.bytes));
+}
+
+TEST(Alac, ElementsBeyondTheChannelsAreIgnored) {
+  BitWriter w;
+  for (int e = 0; e < 2; ++e) {  // two mono elements in a mono stream: the second must not be written anywhere
+    w.sce(false, 0);
+    for (int i = 0; i < kFrames; ++i) { w.put(0, 16); w.put(0, 16); }
+  }
+  w.put(7, 3);  // end
+  EXPECT_EQ(kFrames, decodeWith(cookieFor(32, 1), w.bytes));  // the sanitizer build checks nothing was overrun
+}

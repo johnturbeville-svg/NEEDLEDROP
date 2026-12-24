@@ -103,7 +103,8 @@ class DjSession(
     private val lock = Mutex()
     private var lastCallOn = false
     private var abandoning = false
-    private var fadeDeck = -1
+    private var fadeDeck = -1  // ramping now
+    private var fadedDeck = -1  // chosen at last call, kept after the ramp ends so cancel can bring it back
     private var fadeFrom = 1f
     private var fadeStartMs = 0L
 
@@ -116,6 +117,7 @@ class DjSession(
         abandoning = false
         lastCallOn = false
         fadeDeck = -1
+        fadedDeck = -1
         net = SafetyNet()
         slots.fill(null)
         status = DjStatus(DjStatus.ENTERING, List(2) { EMPTY })
@@ -152,6 +154,7 @@ class DjSession(
                 slots.fill(null)
                 lastCallOn = false
                 fadeDeck = -1
+                fadedDeck = -1
                 if (abandoning) abandoning = false else onExit(ev.token)
             }
             is EngineEvent.NeedNext, is EngineEvent.QueueEmpty -> Unit  // the party's, after DjExited
@@ -199,15 +202,19 @@ class DjSession(
         val live = status.decks.indexOfFirst { it.live }
         if (fadeOthers && live >= 0) {
             fadeDeck = 1 - live
+            fadedDeck = fadeDeck
             fadeFrom = faders.getOrElse(fadeDeck) { 1f }
             fadeStartMs = nowMs()
         }
         publish(null)
     }
 
-    suspend fun cancelLastCall() = lock.withLock {
+    /** Unlocks, and the deck last call faded goes back to its fader level ([faders], as set on screen). */
+    suspend fun cancelLastCall(faders: List<Float> = listOf(1f, 1f)) = lock.withLock {
         lastCallOn = false
         fadeDeck = -1
+        if (fadedDeck >= 0) engine.djSetFader(fadedDeck, faders.getOrElse(fadedDeck) { 1f })
+        fadedDeck = -1
         publish(_state.value.countdownSec)
     }
 
@@ -219,18 +226,22 @@ class DjSession(
     }
 
     // ---- Fix sheet: each saves the override, re-reads the merged music into the deck, and moves its beats ----
+    // Fixes that line up with the ear take the song (token) and heard position captured at the tap ([heardSec]):
+    // this session's status is up to 50 ms old and the fix may wait behind a load; a replaced song drops the fix.
 
-    suspend fun fixHalve(d: Int) = fixGrid(d) { g, _ -> g?.let(SongFix::halve) }
-    suspend fun fixDouble(d: Int) = fixGrid(d) { g, _ -> g?.let(SongFix::double) }
-    /** Tapped tempo: keeps the grid's beats; with no grid, the beat heard now anchors it. */
-    suspend fun fixBpm(d: Int, bpm: Double) = fixGrid(d) { g, heard ->
-        g?.copy(bpm = bpm) ?: SongFix.thisIsTheOne(bpm, heard).copy(downbeatPhase = -1)
+    suspend fun fixHalve(d: Int) = fixGrid(d, null) { g -> g?.let(SongFix::halve) }
+    suspend fun fixDouble(d: Int) = fixGrid(d, null) { g -> g?.let(SongFix::double) }
+    /** Tapped tempo: keeps the grid's beats; with no grid, the beat heard at the tap anchors it. */
+    suspend fun fixBpm(d: Int, bpm: Double, token: Long, heardSec: Double) = fixGrid(d, token) { g ->
+        g?.copy(bpm = bpm) ?: SongFix.thisIsTheOne(bpm, heardSec).copy(downbeatPhase = -1)
     }
-    suspend fun fixThisIsTheOne(d: Int) = fixGrid(d) { g, heard -> g?.let { SongFix.thisIsTheOne(it.bpm, heard) } }
+    suspend fun fixThisIsTheOne(d: Int, token: Long, heardSec: Double) =
+        fixGrid(d, token) { g -> g?.let { SongFix.thisIsTheOne(it.bpm, heardSec) } }
 
-    suspend fun fixKey(d: Int, tonic: Int, minor: Boolean) = fix(d) { o, _ -> o.copy(keyTonic = tonic, keyMinor = minor) }
+    suspend fun fixKey(d: Int, tonic: Int, minor: Boolean) = fix(d, null) { o, _ -> o.copy(keyTonic = tonic, keyMinor = minor) }
 
-    suspend fun fixCueHere(d: Int) = fix(d) { o, s -> o.copy(cueSec = SongFix.snapCue(heardSec(d), grid(s.music))) }
+    suspend fun fixCueHere(d: Int, token: Long, heardSec: Double) =
+        fix(d, token) { o, s -> o.copy(cueSec = SongFix.snapCue(heardSec, grid(s.music))) }
 
     suspend fun fixReset(d: Int) = lock.withLock {
         val s = slots.getOrNull(d) ?: return@withLock
@@ -238,14 +249,15 @@ class DjSession(
         refresh(d, s, gridChanged = true)
     }
 
-    private suspend fun fixGrid(d: Int, edit: (SongFix.Grid?, heard: Double) -> SongFix.Grid?) = fix(d) { o, s ->
-        val g = edit(grid(s.music), heardSec(d)) ?: return@fix null
+    private suspend fun fixGrid(d: Int, token: Long?, edit: (SongFix.Grid?) -> SongFix.Grid?) = fix(d, token) { o, s ->
+        val g = edit(grid(s.music)) ?: return@fix null
         o.copy(bpm = g.bpm, firstBeatSec = g.firstBeatSec, downbeatPhase = g.downbeatPhase, gridFixed = true)
     }
 
-    /** [edit] returns the new override, or null to change nothing. */
-    private suspend fun fix(d: Int, edit: (TrackOverrideEntity, Slot) -> TrackOverrideEntity?) = lock.withLock {
+    /** [edit] returns the new override, or null to change nothing. A [token] other than the deck's song drops the fix. */
+    private suspend fun fix(d: Int, token: Long?, edit: (TrackOverrideEntity, Slot) -> TrackOverrideEntity?) = lock.withLock {
         val s = slots.getOrNull(d) ?: return@withLock
+        if (token != null && token != s.track.id) return@withLock
         val old = access.overrideFor(s.track.id) ?: TrackOverrideEntity(s.track.id)
         val new = edit(old, s) ?: return@withLock
         access.saveOverride(new)
@@ -262,9 +274,6 @@ class DjSession(
         }
         publish(_state.value.countdownSec)
     }
-
-    /** The song position heard now: what the deck waveform draws under its playhead. */
-    private fun heardSec(d: Int) = LatencyCalibrator.displayPositionSec(status.decks[d].positionSec, latencyMs())
 
     private fun grid(m: MusicAnalysisEntity?) = m?.takeIf { it.bpm > 0 }?.let { SongFix.Grid(it.bpm, it.firstBeatSec, it.downbeatPhase ?: -1) }
 
@@ -344,6 +353,9 @@ class DjSession(
         private const val SILENT_GAIN = 0.01  // -40 dB, as the engine counts it
         private const val MAX_ATTEMPTS = 25
         private val EMPTY = DeckStatus(-1, 0.0, 1.0, 0.0, false, false, false, false, 0)
+
+        /** The song position heard through the speaker for a fresh engine status: what the deck waveform draws. */
+        fun heardSec(s: DeckStatus, latencyMs: Int) = LatencyCalibrator.displayPositionSec(s.positionSec, latencyMs)
 
         /** "Back to start": the first confident downbeat after the leading silence, else the first beat, else the silence's end. */
         fun cueSec(a: AnalysisEntity, m: MusicAnalysisEntity?): Double {

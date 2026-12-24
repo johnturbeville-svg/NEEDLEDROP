@@ -10,6 +10,7 @@ using namespace ndtest;
 
 namespace {
 constexpr int kRate = 48000;
+constexpr size_t kBlock = 240;  // must divide kRate
 
 // Runs a steady stereo sine through the EQ (after setting gains) and returns the output, 1 s long.
 std::vector<float> run(nd::SpeakerEq& eq, double hz, double dbfs, double seconds = 1.0) {
@@ -75,6 +76,24 @@ TEST(SpeakerEq, MonoSumsChannels) {
   }
 }
 
+TEST(SpeakerEq, SwitchingToFlatDoesNotClick) {
+  // a band ramping to exactly 0 dB still rings from the ramp; dropping that ringing at once is a click
+  for (float from : {12.0f, 3.0f, -6.0f}) {
+    nd::SpeakerEq eq(kRate);
+    const float flat[nd::kEqBands] = {0, 0, 0, 0, 0}, bass[nd::kEqBands] = {from, from, from, from, from};
+    auto s = sine(60, -6, 2.0, kRate);
+    const float steadyStep = static_cast<float>(dbToLin(-6) * 2 * M_PI * 60 / kRate);  // the flat level
+    eq.setTarget(bass, false);
+    for (size_t f = 0; f < s.size() / 2; f += kBlock) {  // kBlock divides kRate, so the switch lands at 1 s
+      if (f == static_cast<size_t>(kRate)) eq.setTarget(flat, false);
+      eq.process(s.data() + f * 2, static_cast<int>(std::min<size_t>(kBlock, s.size() / 2 - f)));
+    }
+    float worst = 0;
+    for (size_t i = kRate; i < s.size() / 2; ++i) worst = std::max(worst, std::fabs(s[2 * i] - s[2 * (i - 1)]));
+    EXPECT_LE(worst, 1.5f * steadyStep) << from;
+  }
+}
+
 TEST(SpeakerEq, PresetSwitchDoesNotClick) {
   nd::SpeakerEq eq(kRate);
   const float flat[nd::kEqBands] = {0, 0, 0, 0, 0}, up[nd::kEqBands] = {12, 12, 12, 12, 12},
@@ -82,10 +101,10 @@ TEST(SpeakerEq, PresetSwitchDoesNotClick) {
   auto s = sine(1000, -6, 3.0, kRate);
   const float steadyStep = static_cast<float>(dbToLin(-6) * 2 * M_PI * 1000 / kRate);
   eq.setTarget(flat, false);
-  for (size_t f = 0; f < s.size() / 2; f += 256) {
+  for (size_t f = 0; f < s.size() / 2; f += kBlock) {  // kBlock divides kRate, so the switches land at 1 s and 2 s
     if (f == static_cast<size_t>(kRate)) eq.setTarget(up, false);
     if (f == static_cast<size_t>(2 * kRate)) eq.setTarget(down, false);
-    eq.process(s.data() + f * 2, static_cast<int>(std::min<size_t>(256, s.size() / 2 - f)));
+    eq.process(s.data() + f * 2, static_cast<int>(std::min<size_t>(kBlock, s.size() / 2 - f)));
   }
   float worst = 0;
   for (size_t i = 1; i < s.size() / 2; ++i) worst = std::max(worst, std::fabs(s[2 * i] - s[2 * (i - 1)]));

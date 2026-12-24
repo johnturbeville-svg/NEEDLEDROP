@@ -14,7 +14,7 @@ class AlacProbe : public ALACDecoder {
 
 namespace {
 constexpr size_t kConfigBytes = 24;  // sizeof(ALACSpecificConfig)
-constexpr size_t kPad = 32;          // Init and the bit reader peek past the data they are given
+constexpr size_t kPad = 256;  // fixed-size header reads (up to 2 x 31 predictor coefficients) may run past a short packet
 constexpr int kMaxChannels = 8;
 
 float sampleAt(const uint8_t* p, int bits) {

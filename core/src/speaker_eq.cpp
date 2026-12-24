@@ -70,11 +70,11 @@ void SpeakerEq::process(float* x, int frames) {
     }
     bool active[kEqBands], any = false;
     for (int b = 0; b < kEqBands; ++b) {
-      active[b] = cur_[b] != 0.0 || to_[b] != 0.0;
-      if (!active[b]) {  // a flat band is exactly identity with zero state, so park it there
-        Biquad& q = bq_[b];
-        q.s1[0] = q.s1[1] = q.s2[0] = q.s2[1] = 0;
-      }
+      // At 0 dB a band's coefficients are exactly identity, which flushes its old state to exactly zero within two
+      // samples; it parks only then (cutting that state off would click).
+      const Biquad& q = bq_[b];
+      const bool ringing = q.s1[0] != 0.0 || q.s1[1] != 0.0 || q.s2[0] != 0.0 || q.s2[1] != 0.0;
+      active[b] = cur_[b] != 0.0 || to_[b] != 0.0 || ringing;
       any |= active[b];
     }
     if (!any && mono_ == 0.0 && monoTo_ == 0.0) continue;

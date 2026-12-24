@@ -46,6 +46,9 @@ class MediaDecoder final : public nd::Decoder {
                          std::strncmp(mime, "audio/", 6) == 0;
       const bool ok = audio && d->configure(i, f, mime);
       AMediaFormat_delete(f);
+      // HE-AAC (implicit SBR, e.g. every ADTS .aac) declares its core rate but decodes at twice it: decode the
+      // first buffer now so the output format sets the real rate before anyone reads sampleRate(). It is kept.
+      if (ok && d->codec_ && !d->pump() && d->pending_.empty()) return nullptr;
       if (ok) return d;
       if (audio) return nullptr;  // first audio track only
     }
@@ -185,6 +188,10 @@ class MediaDecoder final : public nd::Decoder {
         AMediaFormat* f = AMediaCodec_getOutputFormat(codec_);
         int32_t v = 0;
         if (AMediaFormat_getInt32(f, AMEDIAFORMAT_KEY_CHANNEL_COUNT, &v) && v > 0) channels_ = v;
+        if (AMediaFormat_getInt32(f, AMEDIAFORMAT_KEY_SAMPLE_RATE, &v) && v > 0 && v != rate_) {
+          if (total_ > 0) total_ = std::llround(static_cast<double>(total_) * v / rate_);
+          rate_ = v;  // frames, seeks and timestamps all count at the rate actually decoded
+        }
         floatPcm_ = AMediaFormat_getInt32(f, kPcmEncoding, &v) && v == kPcmFloat;
         AMediaFormat_delete(f);
         continue;

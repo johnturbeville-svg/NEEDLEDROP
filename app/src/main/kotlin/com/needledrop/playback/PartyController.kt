@@ -287,7 +287,7 @@ class PartyController(
         if (engineCreated) {
             engine.cancelLastCallFade()
             player.lastCall = false
-            if (dj.active) { dj.cancelLastCall(); publishDj() }
+            if (dj.active) { dj.cancelLastCall(faders = mix.fader); publishDj() }
         }
         publish()
     }
@@ -467,10 +467,26 @@ class PartyController(
     override fun djBackToStart(deck: Int) { scope.launch { dj.backToStart(deck); publishDj() } }
     override fun djFixHalve(deck: Int) { scope.launch { dj.fixHalve(deck); publishDj() } }
     override fun djFixDouble(deck: Int) { scope.launch { dj.fixDouble(deck); publishDj() } }
-    override fun djFixBpm(deck: Int, bpm: Double) { scope.launch { dj.fixBpm(deck, bpm); publishDj() } }
-    override fun djFixOne(deck: Int) { scope.launch { dj.fixThisIsTheOne(deck); publishDj() } }
+    override fun djFixBpm(deck: Int, bpm: Double) {
+        val (token, heard) = heardNow(deck) ?: return
+        scope.launch { dj.fixBpm(deck, bpm, token, heard); publishDj() }
+    }
+    override fun djFixOne(deck: Int) {
+        val (token, heard) = heardNow(deck) ?: return
+        scope.launch { dj.fixThisIsTheOne(deck, token, heard); publishDj() }
+    }
     override fun djFixKey(deck: Int, tonic: Int, minor: Boolean) { scope.launch { dj.fixKey(deck, tonic, minor); publishDj() } }
-    override fun djFixCue(deck: Int) { scope.launch { dj.fixCueHere(deck); publishDj() } }
+    override fun djFixCue(deck: Int) {
+        val (token, heard) = heardNow(deck) ?: return
+        scope.launch { dj.fixCueHere(deck, token, heard); publishDj() }
+    }
+
+    /** At the tap, on the caller's thread: the deck's song and the position heard right now (a lock-free engine read). */
+    private fun heardNow(deck: Int): Pair<Long, Double>? {
+        if (!engineCreated) return null
+        val s = engine.djStatus().decks.getOrNull(deck)?.takeIf { it.token >= 0 } ?: return null
+        return s.token to DjSession.heardSec(s, _state.value.displayLatencyMs)
+    }
     override fun djFixReset(deck: Int) { scope.launch { dj.fixReset(deck); publishDj() } }
 
     override fun toggleRecording() {

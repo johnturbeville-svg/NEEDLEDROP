@@ -34,7 +34,8 @@ class SpeakerEqBinding(
     private val _state = MutableStateFlow(EqUiState(library.presets, selectedId))
     val state: StateFlow<EqUiState> = _state
 
-    @Synchronized fun current(): EqPreset = library.preset(selectedId) ?: SpeakerEqLibrary.FLAT
+    /** Lock-free (the published state): the engine's first setup calls this while holding its own lock. */
+    fun current(): EqPreset = _state.value.selected
 
     /** The output's speaker; call only while the output is on (off keeps the last speaker). */
     @Synchronized fun onSpeaker(speakerKey: String?) {
@@ -76,7 +77,7 @@ class SpeakerEqBinding(
 
     private fun changed(saveIt: Boolean = true) {
         if (saveIt) save(library)
+        _state.value = EqUiState(library.presets, selectedId)  // before apply: an engine created meanwhile reads it
         apply(current())
-        _state.value = EqUiState(library.presets, selectedId)
     }
 }
