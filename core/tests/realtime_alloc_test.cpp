@@ -3,13 +3,16 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstdlib>
 #include <memory>
 #include <new>
+#include <thread>
 
 #include "nd/analysis.h"
 #include "signals.h"
+#include "nd/engine.h"
 #include "voice.h"
 
 using namespace ndtest;
@@ -104,6 +107,40 @@ TEST(RealTime, keyLockAndLoopDoNotAllocate) {
     if (i % 400 == 100) v.setLoop(v.positionSec(), 2.0);
     if (i % 400 == 300) v.clearLoop();
     v.pull(buf.data(), 512);
+    allocs += c.count();
+  }
+  EXPECT_EQ(allocs, 0);
+}
+
+// DJ Mode renders two decks with every control moving: the mixer must not allocate either.
+TEST(RealTime, djRenderDoesNotAllocate) {
+#ifndef ND_ALLOC_COUNTING
+  GTEST_SKIP() << "allocation counting needs the wrapped-malloc build";
+#endif
+  nd::TrackTiming t;
+  t.edges.durationSec = t.edges.endOfAudioSec = t.edges.fadeStartSec = 30;
+  t.edges.outro = nd::Outro::Cold;
+  nd::Engine e(kRate, true);  // the worker decodes, so only the audio thread is counted
+  std::vector<float> buf(256 * 2);
+  e.playNow(std::make_unique<VectorDecoder>(sine(440, -12, 30, kRate), kRate), 0, t, 1);
+  for (int i = 0; i < 20; ++i) e.render(buf.data(), 256);
+  e.enterDj();
+  e.djLoad(1, std::make_unique<VectorDecoder>(sine(330, -12, 30, kRate), kRate), 0, t, 2, 0);
+  e.djPlay(1, true);
+  for (int i = 0; i < 20; ++i) {
+    e.render(buf.data(), 256);
+    std::this_thread::sleep_for(std::chrono::milliseconds(2));
+  }
+  long allocs = 0;
+  for (int i = 0; i < 2 * kRate / 256; ++i) {
+    e.djSetFader(1, static_cast<float>(i % 50) / 49.0f);
+    e.djSetCrossfader(static_cast<float>(i % 70) / 69.0f);
+    e.djSetEq(1, static_cast<float>(i % 3) * 0.5f, 1.0f, 2.0f - static_cast<float>(i % 3) * 0.5f);
+    e.djSetPitch(1, 0.84 + 0.32 * ((i % 90) / 89.0));
+    e.djBend(1, (i / 40) % 3 - 1);
+    if (i % 100 == 50) e.djSetKeyLock(1, (i / 100) % 2 == 1);
+    Counting c;
+    e.render(buf.data(), 256);
     allocs += c.count();
   }
   EXPECT_EQ(allocs, 0);

@@ -129,7 +129,7 @@ bool Voice::setLoop(double startSec, double lengthSec) {
   const int64_t start = std::llround((startSec - startOffsetSec_) * outRate_);
   const int64_t len = std::llround(lengthSec * outRate_);
   const auto cap = static_cast<int64_t>(hist_->cap);
-  if (start < 0 || len > cap || start < srcRead_ - cap || start + len <= readPos_) return false;
+  if (start < histFrom_ || len > cap || start < srcRead_ - cap || start + len <= readPos_) return false;
   loopStart_ = start;
   loopEnd_ = start + len;
   looping_ = true;

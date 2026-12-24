@@ -196,3 +196,13 @@ TEST(Stretcher, loopNeedsHistory) {
   EXPECT_FALSE(v.hasHistory());
   EXPECT_FALSE(v.setLoop(0.5, 1.0));
 }
+
+// DJ Mode attaches history to the party's song mid-play: a loop cannot reach back before that.
+TEST(Stretcher, loopCannotStartBeforeHistoryAttach) {
+  nd::Voice v(std::make_unique<VectorDecoder>(sine(440, -12, 10, kRate), kRate), kRate, 0, nd::EdgeAnalysis{}, 1, 0);
+  pullTimed(v, 2.0, [](double) {});
+  v.attachHistory(nd::Voice::makeHistory(20, kRate));
+  pullTimed(v, 0.5, [](double) {});
+  EXPECT_FALSE(v.setLoop(1.5, 1.5));
+  EXPECT_TRUE(v.setLoop(2.1, 1.0));
+}

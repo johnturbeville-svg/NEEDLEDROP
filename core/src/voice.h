@@ -47,7 +47,10 @@ class Voice {
   // Loop history. makeHistory allocates (control thread); attachHistory may run on the audio thread when no
   // history is attached yet (nothing is freed there).
   static std::unique_ptr<VoiceHistory> makeHistory(double seconds, int rate);
-  void attachHistory(std::unique_ptr<VoiceHistory> h) { hist_ = std::move(h); }
+  void attachHistory(std::unique_ptr<VoiceHistory> h) {
+    hist_ = std::move(h);
+    histFrom_ = srcRead_;
+  }
   void enableHistory(double seconds) { attachHistory(makeHistory(seconds, outRate_)); }
   bool hasHistory() const { return hist_ != nullptr; }
 
@@ -76,6 +79,8 @@ class Voice {
   // with token afterToken. The audio thread uses it only if that song is still the one playing.
   int64_t plannedAfterToken = -1;
   TransitionPlan plannedPlan;
+  BeatGrid grid;  // set by the control thread before hand-off (DJ Mode: bar lengths, sync, loops)
+  bool hasGrid = false;
 
   const EdgeAnalysis& edges() const { return edges_; }
   int64_t token() const { return token_; }
@@ -99,6 +104,7 @@ class Voice {
   bool sourceDone() const;
   std::unique_ptr<VoiceHistory> hist_;
   int64_t srcRead_ = 0;  // frames taken from the ring so far
+  int64_t histFrom_ = 0;  // first source frame the history holds
   int64_t readPos_ = 0;  // next source frame to deliver (< srcRead_ while replaying history)
   int64_t loopStart_ = 0, loopEnd_ = 0;
   bool looping_ = false, keyLock_ = true;
