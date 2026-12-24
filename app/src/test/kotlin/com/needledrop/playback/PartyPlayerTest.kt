@@ -45,6 +45,8 @@ class FakeEngine : EngineApi {
     var position = 0.0
     override fun positionSec() = position
     override fun nextTransitionAtSec() = -1.0
+    var mixing = false
+    override fun mixing() = mixing
     override fun pollEvents(): List<EngineEvent> = events.toList().also { events.clear() }
 }
 

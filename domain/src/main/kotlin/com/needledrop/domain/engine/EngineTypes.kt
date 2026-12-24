@@ -121,5 +121,7 @@ interface EngineApi {
     fun nextTransitionKind(): Int
     fun positionSec(): Double
     fun nextTransitionAtSec(): Double
+    /** True while an outgoing song is still audible (a mix into the next song, or a skip / play-now fade-out). */
+    fun mixing(): Boolean
     fun pollEvents(): List<EngineEvent>
 }

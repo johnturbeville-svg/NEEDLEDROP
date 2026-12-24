@@ -44,6 +44,7 @@ class NativeEngine : EngineApi, DjApi {
     override fun cancelLastCallFade() = nativeCancelLastCallFade(handle)
     override fun positionSec(): Double = nativePositionSec(handle)
     override fun nextTransitionAtSec(): Double = nativeNextTransitionAtSec(handle)
+    override fun mixing(): Boolean = nativeMixing(handle)
     override fun setBeatmixAllowed(on: Boolean) = nativeSetBeatmixAllowed(handle, on)
     override fun nextTransitionKind(): Int = nativeNextTransitionKind(handle)
 
@@ -121,6 +122,7 @@ class NativeEngine : EngineApi, DjApi {
         @JvmStatic private external fun nativeCancelLastCallFade(h: Long)
         @JvmStatic private external fun nativePositionSec(h: Long): Double
         @JvmStatic private external fun nativeNextTransitionAtSec(h: Long): Double
+        @JvmStatic private external fun nativeMixing(h: Long): Boolean
         @JvmStatic private external fun nativeStartClicks(h: Long, bpm: Double)
         @JvmStatic private external fun nativeStopClicks(h: Long)
         @JvmStatic private external fun nativeClickTimesNs(h: Long): LongArray

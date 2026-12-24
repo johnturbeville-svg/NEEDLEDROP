@@ -50,6 +50,7 @@ struct Engine::Impl final : DjHost {
   std::atomic<float> masterGain{1.0f};
   std::atomic<double> position{0.0};
   std::atomic<double> nextTransition{-1.0};
+  std::atomic<bool> mixing{false};  // an outgoing song is still audible (beatmix or fade-out)
 
   // control-side mirror of what is playing (for planning and nextTransitionAtSec)
   TrackTiming ctrlCurTiming;
@@ -459,6 +460,9 @@ struct Engine::Impl final : DjHost {
       done += n;
     }
     position.store(cur ? cur->positionSec() : 0.0);
+    bool fading = mixOut != nullptr;
+    for (const auto& f : fades) fading = fading || f.v != nullptr;
+    mixing.store(fading);
     if (cur && next) nextTransition.store(planFor(*cur, *next).startNextAtSec);
   }
 
@@ -620,6 +624,7 @@ void Engine::cancelLastCallFade() {
 }
 double Engine::positionSec() const { return impl_->position.load(); }
 double Engine::nextTransitionAtSec() const { return impl_->nextTransition.load(); }
+bool Engine::mixing() const { return impl_->mixing.load(); }
 
 namespace {
 constexpr double kClickHz = 1000.0;

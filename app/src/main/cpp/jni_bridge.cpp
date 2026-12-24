@@ -137,6 +137,8 @@ JNIEXPORT jdouble JNICALL FN(nativeNextTransitionAtSec)(JNIEnv*, jclass, jlong h
   return H(h)->engine.nextTransitionAtSec();
 }
 
+JNIEXPORT jboolean JNICALL FN(nativeMixing)(JNIEnv*, jclass, jlong h) { return H(h)->engine.mixing(); }
+
 // Returns [type0, token0, type1, token1, ...].
 JNIEXPORT jlongArray JNICALL FN(nativePollEvents)(JNIEnv* env, jclass, jlong h) {
   std::vector<jlong> v;

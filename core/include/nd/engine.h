@@ -65,6 +65,7 @@ class Engine {
   void cancelLastCallFade();  // back to full level within 1 s
   double positionSec() const;          // position in the current track; 0 when idle
   double nextTransitionAtSec() const;  // in the current track's timeline; -1 when no next is set
+  bool mixing() const;                 // true while an outgoing song is still audible (a mix or a fade-out)
   int nextTransitionKind() const;      // 0 cold, 1 fade, 2 beatmix; -1 when no next is set
   size_t liveVoiceCount() const;       // voices not yet freed (diagnostics/tests)
 
