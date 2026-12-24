@@ -39,3 +39,6 @@ become bug tasks before the next plan.
 | 15 | Daylight mode (☀) outdoors in direct sun: every screen is readable, and the folded DJ layout is still usable with the 1.2× text. | | |
 | 16 | On the half/double-tempo track in DJ Mode, tap **FIX** → **×2** (or **½**), then **This is the 1** on a bar's first beat: the bar ticks line up with what you hear. Back in Party Mode, it now beatmixes. | | |
 | 17 | The fixes from row 16 (and a **Set cue here**) survive Settings → Rescan and a force-stop and restart of the app. **Reset to analysis** brings back the original values. | | |
+| 18 | **Start the party** plays at once (shuffling the whole library); **Play order** still offers the other orders. | | |
+| 19 | Seek bar: the times under the waveform match the song; drag and lift jumps there with a short blend; it is greyed out while a mix into the next song plays and during last call; a song whose beats aren't analysed yet still shows a flat bar that seeks. | | |
+| 20 | After installing over a build whose songs failed analysis, Settings → Fast pass shows the "couldn't be read" count falling after the next charge. | | |
