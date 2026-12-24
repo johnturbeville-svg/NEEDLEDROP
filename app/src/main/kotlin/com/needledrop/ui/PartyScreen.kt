@@ -55,15 +55,19 @@ fun PartyScreen(
     eqName: String? = null,
     onEq: () -> Unit = {},
     loadArt: suspend (Track) -> ImageBitmap? = { null },
+    onLastCall: (() -> Unit)? = null,
 ) {
     Column(modifier.fillMaxSize().padding(20.dp), horizontalAlignment = Alignment.CenterHorizontally) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
             Text("Needledrop", style = MaterialTheme.typography.titleLarge)
             Row(verticalAlignment = Alignment.CenterVertically) {
-                eqName?.let { EqChip(it, onEq); Spacer(Modifier.width(8.dp)) }
                 FilterChip(selected = s.dndOn, onClick = onDnd, label = { Text(if (s.dndOn) "Alerts muted" else "Mute alerts") })
                 OutlinedButton(onClick = onSettings, modifier = Modifier.padding(start = 8.dp)) { Text("Settings") }
             }
+        }
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            eqName?.let { EqChip(it, onEq) }
+            if (s.active) onLastCall?.let { LastCallChip(s.lastCallAtMs, rememberNowMs(s.lastCallAtMs != null), it) }
         }
         Spacer(Modifier.weight(1f))
         if (!s.active || s.current == null) {

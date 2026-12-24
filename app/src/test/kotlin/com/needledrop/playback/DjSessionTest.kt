@@ -32,13 +32,15 @@ class FakeDjEngine : DjApi {
     override fun djLoad(deck: Int, fd: Int, ext: String, gainDb: Double, edges: Edges, token: Long, startSec: Double) =
         true.also { loads += Load(deck, token, startSec, edges) }
     override fun djPlay(deck: Int, on: Boolean) {}
-    override fun djSetFader(deck: Int, level: Float) {}
+    val faders = mutableListOf<Pair<Int, Float>>()
+    override fun djSetFader(deck: Int, level: Float) { faders += deck to level }
     override fun djSetCrossfader(x: Float) {}
     override fun djSetEq(deck: Int, low: Float, mid: Float, high: Float) {}
     override fun djSetPitch(deck: Int, ratio: Double) {}
     override fun djBend(deck: Int, dir: Int) {}
     override fun djSetKeyLock(deck: Int, on: Boolean) {}
-    override fun djSetLoop(deck: Int, beats: Int) {}
+    val loops = mutableListOf<Pair<Int, Int>>()
+    override fun djSetLoop(deck: Int, beats: Int) { loops += deck to beats }
     override fun djSync(deck: Int) {}
     override fun djStatus() = status
     override fun startRecording() {}
@@ -66,6 +68,54 @@ class DjSessionTest {
         dj.enter()
         engine.status = DjStatus(DjStatus.DJ, listOf(deck(1, 10.0, playing = true, live = true, gain = 1.0), deck(-1)))
         dj.pump(listOf(EngineEvent.DjEntered(1)))
+    }
+
+    @Test
+    fun lastCallLocksAndReleasesLoops() = runTest {
+        entered()  // A live (song 1), B loaded with song 2
+        engine.status = DjStatus(DjStatus.DJ, listOf(deck(1, 10.0, playing = true, live = true, gain = 1.0, loop = 4), deck(2)))
+        dj.pump(emptyList())
+        now = 1_000
+        dj.lastCall(fadeOthers = true, faders = listOf(1f, 0.8f))
+        assertEquals(listOf(0 to 0, 1 to 0), engine.loops)
+        assertTrue(dj.state.value.lastCall)
+        assertFalse(dj.loadFromLibrary(1, lib[5]))
+        // half way through the 30 s fade, the other deck is at half its fader
+        now = 16_000
+        dj.pump(emptyList())
+        assertEquals(1 to 0.4f, engine.faders.last())
+        // the live song nearly over and the other deck silent: the safety net would count down; last call keeps it quiet
+        engine.status = DjStatus(DjStatus.DJ, listOf(deck(1, 195.0, playing = true, live = true, gain = 1.0), deck(2)))
+        for (t in 31_000L..60_000L step 1_000) { now = t; dj.pump(emptyList()) }
+        assertEquals(1 to 0f, engine.faders.last())
+        assertEquals(null, dj.state.value.countdownSec)
+        assertEquals(0, engine.exited)
+        // the live song ends: its deck stays empty
+        val loads = engine.loads.size
+        engine.status = DjStatus(DjStatus.DJ, listOf(deck(-1), deck(2)))
+        dj.pump(listOf(EngineEvent.DeckDone(1)))
+        assertEquals(loads, engine.loads.size)
+        dj.cancelLastCall()
+        assertFalse(dj.state.value.lastCall)
+        assertTrue(dj.loadFromLibrary(1, lib[5]))
+    }
+
+    @Test
+    fun liveRemainingIgnoresTheLoopLastCallReleases() = runTest {
+        entered()
+        engine.status = DjStatus(DjStatus.DJ, listOf(deck(1, 150.0, playing = true, live = true, gain = 1.0, loop = 8), deck(2)))
+        dj.pump(emptyList())
+        assertEquals(49.0, dj.liveRemainingSec()!!, 1e-9)  // end of audio 199
+    }
+
+    @Test
+    fun abandonDoesNotResumeParty() = runTest {
+        entered()
+        dj.abandon()
+        assertEquals(1, engine.exited)
+        dj.pump(listOf(EngineEvent.DjExited(1)))
+        assertFalse(dj.active)
+        assertEquals(null, exitedWith)
     }
 
     @Test

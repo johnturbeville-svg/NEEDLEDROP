@@ -74,8 +74,13 @@ private fun App(vm: PartyViewModel) {
     var showQueue by remember { mutableStateOf(false) }
     val eq by vm.party.eq.collectAsState()
     var eqSheet by remember { mutableStateOf<Boolean?>(null) }  // null: hidden; true: from Settings (rename / delete)
+    var showLastCall by remember { mutableStateOf(false) }
     val eqSheetHost = @Composable {
         eqSheet?.let { manage -> ModalBottomSheet(onDismissRequest = { eqSheet = null }) { EqSheet(eq, vm.party, manage) } }
+        if (showLastCall) ModalBottomSheet(onDismissRequest = { showLastCall = false }) {
+            LastCallSheet(s.lastCallAtMs, System::currentTimeMillis,
+                onSet = { vm.party.setLastCall(it); showLastCall = false }, onCancel = { vm.party.cancelLastCall(); showLastCall = false })
+        }
     }
     var exporting by remember { mutableStateOf<PlaylistSummary?>(null) }
     val scope = rememberCoroutineScope()
@@ -126,7 +131,7 @@ private fun App(vm: PartyViewModel) {
         BackHandler {}  // leaving DJ Mode is Auto, never an accidental back swipe
         DjScreen(djs, s.displayLatencyMs, vm.party, onLoad = { libraryDeck = it; screen = Screen.Library },
             onAuto = { vm.party.exitDj() }, playing = s.playing, eqName = eq.selected.name, onEq = { eqSheet = false },
-            loadArt = vm.art::load)
+            loadArt = vm.art::load, lastCallAtMs = s.lastCallAtMs, onLastCall = { showLastCall = true })
         eqSheetHost()
         return
     }
@@ -181,6 +186,7 @@ private fun App(vm: PartyViewModel) {
             eqName = eq.selected.name,
             onEq = { eqSheet = false },
             loadArt = vm.art::load,
+            onLastCall = { showLastCall = true },
         )
     }
     val queue = @Composable { m: Modifier ->

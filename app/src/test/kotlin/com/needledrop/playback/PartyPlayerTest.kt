@@ -40,7 +40,8 @@ class FakeEngine : EngineApi {
     override fun setSpeakerEq(gainsDb: FloatArray, mono: Boolean) { eq = gainsDb.toList() to mono }
     override fun lastCallFade(seconds: Double) { fadeSec = seconds }
     override fun cancelLastCallFade() { fadeCancelled++ }
-    override fun positionSec() = 0.0
+    var position = 0.0
+    override fun positionSec() = position
     override fun nextTransitionAtSec() = -1.0
     override fun pollEvents(): List<EngineEvent> = events.toList().also { events.clear() }
 }
@@ -85,6 +86,67 @@ class PartyPlayerTest {
     fun startPlaysCurrentWithTargetGain() = runTest {
         player.start(PlayOrder.ByDateAdded(false))
         assertEquals(FakeEngine.Load("now", 1, 6.0, Edges(200.0, 0.5, 199.0, 190.0, false)), engine.loads.single())
+    }
+
+    @Test
+    fun lastCallStopsPreloadingAndEndsOnQueueEmpty() = runTest {
+        player.start(PlayOrder.ByDateAdded(false))
+        engine.events += EngineEvent.NeedNext(1)
+        player.pump()
+        assertEquals("next", engine.loads.last().kind)
+        val cleared = engine.cleared
+        player.lastCall = true
+        assertEquals(cleared + 1, engine.cleared)
+        val loads = engine.loads.size
+        engine.events += EngineEvent.NeedNext(1)
+        player.pump()
+        assertEquals(loads, engine.loads.size)
+        engine.events += EngineEvent.QueueEmpty(0)
+        player.pump()
+        assertEquals(PartyPlayer.State.STOPPED, player.state)
+        assertEquals(loads, engine.loads.size)
+        assertTrue(engine.paused)
+    }
+
+    @Test
+    fun cancelLastCallPreloadsAgain() = runTest {
+        player.start(PlayOrder.ByDateAdded(false))
+        player.lastCall = true
+        player.lastCall = false
+        engine.events += EngineEvent.NeedNext(1)
+        player.pump()
+        assertEquals(FakeEngine.Load("next", 2, 6.0, Edges(200.0, 0.5, 199.0, 190.0, false)), engine.loads.last())
+    }
+
+    @Test
+    fun cancelLastCallPreloadsWithoutWaitingForTheEngine() = runTest {
+        player.start(PlayOrder.ByDateAdded(false))
+        player.lastCall = true
+        engine.events += EngineEvent.NeedNext(1)  // ignored: last call
+        player.pump()
+        player.lastCall = false
+        player.pump()  // NeedNext only comes once per song
+        assertEquals("next", engine.loads.last().kind)
+    }
+
+    @Test
+    fun remainingSecUsesEndOfAudio() = runTest {
+        access.analyses[1] = analysis(1).copy(endOfAudioSec = 200.0)
+        assertEquals(null, player.remainingSec())
+        player.start(PlayOrder.ByDateAdded(false))
+        engine.position = 150.0
+        assertEquals(50.0, player.remainingSec()!!, 1e-9)
+    }
+
+    @Test
+    fun aStoppedPartyStartsAgainWithSound() = runTest {
+        player.start(PlayOrder.ByDateAdded(false))
+        player.stop()
+        assertTrue(engine.paused)
+        assertEquals(PartyPlayer.State.STOPPED, player.state)
+        player.start(PlayOrder.ByDateAdded(false))
+        assertFalse(engine.paused)
+        assertEquals(PartyPlayer.State.PLAYING, player.state)
     }
 
     @Test

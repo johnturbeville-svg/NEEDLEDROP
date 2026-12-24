@@ -64,13 +64,17 @@ private fun deckName(d: Int) = "deck ${"AB"[d]}"
 
 @Composable
 fun DjScreen(s: DjUiState, latencyMs: Int, party: DjControls, onLoad: (Int) -> Unit, onAuto: () -> Unit, playing: Boolean = true,
-             eqName: String? = null, onEq: () -> Unit = {}, loadArt: suspend (Track) -> ImageBitmap? = { null }) {
+             eqName: String? = null, onEq: () -> Unit = {}, loadArt: suspend (Track) -> ImageBitmap? = { null },
+             lastCallAtMs: Long? = null, onLastCall: (() -> Unit)? = null) {
     // Controls wait for the engine: entering resets the mixer, so a touch before then would be lost.
     val enabled = s.mode == DjStatus.DJ && s.decks.size == 2
     val wide = DjUiLogic.wide(LocalConfiguration.current.screenWidthDp, LocalConfiguration.current.screenHeightDp)
     Column(Modifier.fillMaxSize().padding(12.dp).let { if (wide) it else it.verticalScroll(rememberScrollState()) },
         verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        eqName?.let { EqChip(it, onEq) }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            eqName?.let { EqChip(it, onEq) }
+            onLastCall?.let { LastCallChip(lastCallAtMs, rememberNowMs(lastCallAtMs != null), it) }
+        }
         s.countdownSec?.let {
             Surface(color = MaterialTheme.colorScheme.errorContainer, modifier = Modifier.fillMaxWidth()) {
                 Text("Auto-mixing in $it s · touch a fader or play to keep mixing", Modifier.padding(12.dp))
@@ -83,11 +87,11 @@ fun DjScreen(s: DjUiState, latencyMs: Int, party: DjControls, onLoad: (Int) -> U
         if (enabled) {
             if (wide) {
                 Row(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    DeckControls(0, s.decks[0], s.mix, party, onLoad, Modifier.weight(1f))
+                    DeckControls(0, s.decks[0], s.mix, party, onLoad, Modifier.weight(1f), s.lastCall)
                     VerticalDivider()
                     Mixer(s.mix, party, Modifier.weight(1.2f))
                     VerticalDivider()
-                    DeckControls(1, s.decks[1], s.mix, party, onLoad, Modifier.weight(1f))
+                    DeckControls(1, s.decks[1], s.mix, party, onLoad, Modifier.weight(1f), s.lastCall)
                 }
             } else {
                 Mixer(s.mix, party, Modifier.fillMaxWidth())
@@ -98,7 +102,7 @@ fun DjScreen(s: DjUiState, latencyMs: Int, party: DjControls, onLoad: (Int) -> U
                     for (d in 0..1) FilterChip(selected = pager.currentPage == d, onClick = { scope.launch { pager.animateScrollToPage(d) } },
                         label = { Text("Deck ${"AB"[d]}") })
                 }
-                HorizontalPager(pager) { d -> DeckControls(d, s.decks[d], s.mix, party, onLoad, Modifier.fillMaxWidth()) }
+                HorizontalPager(pager) { d -> DeckControls(d, s.decks[d], s.mix, party, onLoad, Modifier.fillMaxWidth(), s.lastCall) }
             }
         }
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -170,7 +174,8 @@ private fun DeckWave(d: Int, deck: DeckUi, latencyMs: Int, running: Boolean, loa
 }
 
 @Composable
-private fun DeckControls(d: Int, deck: DeckUi, mix: DjMix, party: DjControls, onLoad: (Int) -> Unit, modifier: Modifier) {
+private fun DeckControls(d: Int, deck: DeckUi, mix: DjMix, party: DjControls, onLoad: (Int) -> Unit, modifier: Modifier,
+                         lastCall: Boolean = false) {
     val st = deck.status
     val name = deckName(d)
     val stretch = st.stretched  // false: deck A still on the party's song, which can't change tempo or key here
@@ -178,14 +183,18 @@ private fun DeckControls(d: Int, deck: DeckUi, mix: DjMix, party: DjControls, on
     val range = mix.pitchRange[d]
     Column(modifier, verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-            FilledIconButton(onClick = { party.djPlay(d, !st.playing) }, enabled = !st.empty,
-                modifier = Modifier.size(56.dp).semantics { contentDescription = (if (st.playing) "Pause " else "Play ") + name }) {
+            // last call wins: a deck may stop, but nothing new starts or loads
+            val playLocked = lastCall && !st.playing
+            FilledIconButton(onClick = { party.djPlay(d, !st.playing) }, enabled = !st.empty && !playLocked,
+                modifier = Modifier.size(56.dp).semantics {
+                    contentDescription = if (playLocked) "Last call, $name" else (if (st.playing) "Pause " else "Play ") + name
+                }) {
                 Text(if (st.playing) "❚❚" else "▶")
             }
-            OutlinedButton(onClick = { party.djBackToStart(d) }, enabled = !st.playing && !st.empty,
+            OutlinedButton(onClick = { party.djBackToStart(d) }, enabled = !st.playing && !st.empty && !lastCall,
                 modifier = Modifier.semantics { contentDescription = "Back to start, $name" }) { Text("CUE") }
-            OutlinedButton(onClick = { onLoad(d) }, enabled = !st.playing,
-                modifier = Modifier.semantics { contentDescription = "Load a song on $name" }) { Text("LOAD") }
+            OutlinedButton(onClick = { onLoad(d) }, enabled = !st.playing && !lastCall,
+                modifier = Modifier.semantics { contentDescription = "Load a song on $name" }) { Text(if (lastCall) "Last call" else "LOAD") }
             OutlinedButton(onClick = { party.djSync(d) }, enabled = stretch && grid,
                 modifier = Modifier.semantics { contentDescription = "Sync $name to the other deck" }) { Text("SYNC") }
         }

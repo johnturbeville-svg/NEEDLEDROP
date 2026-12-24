@@ -1,5 +1,6 @@
 package com.needledrop.playback
 
+import com.needledrop.domain.LastCall
 import com.needledrop.domain.PartyQueue
 import com.needledrop.domain.SafetyNet
 import com.needledrop.domain.Track
@@ -55,6 +56,8 @@ data class DjUiState(
     /** The last recording hit an error and stopped by itself (what it had is kept). */
     val recordingError: Boolean = false,
     val mix: DjMix = DjMix(),
+    /** Last call: play and load are locked. */
+    val lastCall: Boolean = false,
 )
 
 /**
@@ -87,11 +90,21 @@ class DjSession(
     private var net = SafetyNet()
     // Loads suspend (analysis, file, waveform); one operation at a time so a library pick can't race an auto-load.
     private val lock = Mutex()
+    private var lastCallOn = false
+    private var abandoning = false
+    private var fadeDeck = -1
+    private var fadeFrom = 1f
+    private var fadeStartMs = 0L
+
+    val lastCallLocked: Boolean get() = lastCallOn
 
     suspend fun enter() = lock.withLock {
         if (active) return@withLock
         active = true
         exiting = false
+        abandoning = false
+        lastCallOn = false
+        fadeDeck = -1
         net = SafetyNet()
         slots.fill(null)
         status = DjStatus(DjStatus.ENTERING, List(2) { EMPTY })
@@ -126,7 +139,9 @@ class DjSession(
                 active = false
                 exiting = false
                 slots.fill(null)
-                onExit(ev.token)
+                lastCallOn = false
+                fadeDeck = -1
+                if (abandoning) abandoning = false else onExit(ev.token)
             }
             is EngineEvent.NeedNext, is EngineEvent.QueueEmpty -> Unit  // the party's, after DjExited
         }
@@ -138,15 +153,20 @@ class DjSession(
         val djing = status.mode == DjStatus.DJ && !exiting
         // the engine's token, not the slot, says a deck is empty: a handoff can land between the event poll and
         // the status read, leaving deck A playing with no slot yet
-        if (djing) for (d in 0..1) if (slots[d] == null && status.decks[d].token < 0) autoLoad(d)
-        val action = if (djing) net.update(nowMs(), liveRemainingSec(), otherAudible()) else SafetyNet.Action.None
+        if (djing && !lastCallOn) for (d in 0..1) if (slots[d] == null && status.decks[d].token < 0) autoLoad(d)
+        if (fadeDeck >= 0) {
+            val k = (1f - (nowMs() - fadeStartMs) / (LastCall.FADE_SEC * 1000).toFloat()).coerceIn(0f, 1f)
+            engine.djSetFader(fadeDeck, fadeFrom * k)
+            if (k == 0f) fadeDeck = -1
+        }
+        val action = if (djing && !lastCallOn) net.update(nowMs(), remainingSec(ignoreLoop = false), otherAudible()) else SafetyNet.Action.None
         if (action == SafetyNet.Action.Auto) exitLocked()
         publish((action as? SafetyNet.Action.Countdown)?.sec)
     }
 
     /** Plays [track] next and loads it onto [deck]; refused while that deck plays. */
     suspend fun loadFromLibrary(deck: Int, track: Track): Boolean = lock.withLock {
-        if (!active || exiting || deck !in 0..1 || status.decks[deck].playing) return@withLock false
+        if (!active || exiting || lastCallOn || deck !in 0..1 || status.decks[deck].playing) return@withLock false
         queue.playNext(track)
         load(deck, track).also { publish(_state.value.countdownSec) }
     }
@@ -154,7 +174,37 @@ class DjSession(
     /** Reloads a stopped deck's song at its cue point. */
     suspend fun backToStart(deck: Int) = lock.withLock {
         val slot = slots.getOrNull(deck) ?: return@withLock
-        if (!exiting && !status.decks[deck].playing) load(deck, slot.track)
+        if (!exiting && !lastCallOn && !status.decks[deck].playing) load(deck, slot.track)
+    }
+
+    /**
+     * Last call wins: loops release, play and load lock, no auto-load or safety net, and with [fadeOthers] the deck
+     * that is not live fades from its fader level ([faders]) to silence over 30 s.
+     */
+    suspend fun lastCall(fadeOthers: Boolean, faders: List<Float> = listOf(1f, 1f)) = lock.withLock {
+        if (!active || lastCallOn) return@withLock
+        lastCallOn = true
+        for (d in 0..1) engine.djSetLoop(d, 0)
+        val live = status.decks.indexOfFirst { it.live }
+        if (fadeOthers && live >= 0) {
+            fadeDeck = 1 - live
+            fadeFrom = faders.getOrElse(fadeDeck) { 1f }
+            fadeStartMs = nowMs()
+        }
+        publish(null)
+    }
+
+    suspend fun cancelLastCall() = lock.withLock {
+        lastCallOn = false
+        fadeDeck = -1
+        publish(_state.value.countdownSec)
+    }
+
+    /** Ends DJ Mode for last call: the engine hands back (DjExited) but the party is not resumed. */
+    suspend fun abandon() = lock.withLock {
+        if (!active) return@withLock
+        abandoning = true
+        exitLocked()
     }
 
     /** Any fader, crossfader or play touch: the safety net stands down for 30 s. */
@@ -201,12 +251,15 @@ class DjSession(
         queue.advance()
     }
 
-    /** Output seconds left in the live song; null with no live deck or while it loops (no end in sight). */
-    private fun liveRemainingSec(): Double? {
+    /** Output seconds left in the live song as if no loop held it (last call releases loops); null with no live deck. */
+    fun liveRemainingSec(): Double? = remainingSec(ignoreLoop = true)
+
+    /** Null with no live deck, or (unless [ignoreLoop]) while it loops: no end in sight. */
+    private fun remainingSec(ignoreLoop: Boolean): Double? {
         val d = status.decks.indexOfFirst { it.live }.takeIf { it >= 0 } ?: return null
         val s = status.decks[d]
         val slot = slots[d] ?: return null
-        if (s.loopBeats > 0) return null
+        if (s.loopBeats > 0 && !ignoreLoop) return null
         return (slot.analysis.endOfAudioSec - s.positionSec) / s.speed
     }
 
@@ -221,6 +274,7 @@ class DjSession(
             mode = status.mode,
             decks = List(2) { d -> slots[d].let { s -> DeckUi(s?.track, status.decks[d], s?.music, s?.waveform, s?.cueSec ?: 0.0) } },
             countdownSec = countdown,
+            lastCall = lastCallOn,
         )
     }
 

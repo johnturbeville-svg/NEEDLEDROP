@@ -1,6 +1,9 @@
 package com.needledrop.ui
 
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import com.needledrop.domain.engine.DeckStatus
@@ -37,6 +40,13 @@ class DjScreenTest {
 
     private val state = DjUiState(mode = DjStatus.DJ,
         decks = List(2) { DeckUi(null, DeckStatus(-1, 0.0, 1.0, 0.0, false, false, false, true, 0), null, null, 0.0) })
+
+    @Test
+    fun lastCallLocksLoadAndPlay() {
+        rule.setContent { DjScreen(state.copy(lastCall = true), 0, FakeControls(), onLoad = {}, onAuto = {}) }
+        rule.onNodeWithContentDescription("Load a song on deck A").performScrollTo().assertIsNotEnabled()
+        rule.onNodeWithContentDescription("Last call, deck A").assertIsNotEnabled()
+    }
 
     @Test
     fun pausedPartyOffersResume() {

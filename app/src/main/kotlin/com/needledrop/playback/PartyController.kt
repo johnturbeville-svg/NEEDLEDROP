@@ -6,6 +6,8 @@ import android.media.AudioFocusRequest
 import android.media.AudioManager
 import android.app.NotificationManager
 import com.needledrop.domain.AutoPick
+import com.needledrop.domain.LastCall
+import com.needledrop.domain.LastCallTimer
 import com.needledrop.domain.LatencyCalibrator
 import com.needledrop.domain.PartyQueue
 import com.needledrop.domain.PlayOrder
@@ -69,6 +71,8 @@ data class PartyUiState(
     val nextKind: Int = -1,
     /** Seconds recorded so far while a set recording runs (it outlives DJ Mode), else null. */
     val recordingSec: Int? = null,
+    /** Last call's end time (wall clock), or null when none is set. */
+    val lastCallAtMs: Long? = null,
 )
 
 /**
@@ -119,6 +123,8 @@ class PartyController(
     private fun djActive() = engineCreated && dj.active
     private fun recording() = engineCreated && recorder.recording
     @Volatile private var mix = DjMix()
+    private val lastCallTimer = LastCallTimer()  // player thread only
+    private var lastCallEnding = false  // waiting for DJ Mode to hand back before stopping
     private val _dj = MutableStateFlow(DjUiState())
     val djState: StateFlow<DjUiState> = _dj
 
@@ -143,6 +149,7 @@ class PartyController(
                     if (dj.active) { dj.pump(engine.pollEvents()); publishDj() } else player.pump()
                     publish()
                 }
+                if (engineCreated) tickLastCall()
                 if (engineCreated) { syncOutput(); refreshLatency() }
                 delay(50)
             }
@@ -264,10 +271,56 @@ class PartyController(
             music = currentMusic(),
             nextKind = if (_state.value.active) engine.nextTransitionKind() else -1,
             recordingSec = if (recording()) recorder.elapsedSec else null,
+            lastCallAtMs = lastCallTimer.endAtMs,
         )
         val active = _state.value.active
         if (wasActive && !active) partyOver()
         wasActive = active
+    }
+
+    /** Last call at [endAtMs] (wall clock): the song then playing finishes (<= 2 min left) or fades, then the party ends. */
+    fun setLastCall(endAtMs: Long) = scope.launch { lastCallTimer.set(endAtMs); publish() }
+
+    fun cancelLastCall() = scope.launch {
+        lastCallTimer.cancel()
+        lastCallEnding = false
+        if (engineCreated) {
+            engine.cancelLastCallFade()
+            player.lastCall = false
+            if (dj.active) { dj.cancelLastCall(); publishDj() }
+        }
+        publish()
+    }
+
+    private suspend fun tickLastCall() {
+        if (lastCallEnding) {
+            if (!dj.active) { lastCallEnding = false; endLastCall() }
+            return
+        }
+        if (lastCallTimer.phase == LastCallTimer.Phase.OFF) return
+        val inDj = dj.active
+        val remaining = if (inDj) dj.liveRemainingSec() else player.remainingSec()
+        when (lastCallTimer.tick(System.currentTimeMillis(), paused = !_state.value.playing, remainingSec = remaining)) {
+            LastCallTimer.Action.NONE -> return
+            LastCallTimer.Action.PLAY_OUT -> beginLastCall(inDj, fade = false)
+            LastCallTimer.Action.FADE -> beginLastCall(inDj, fade = true)
+            // the engine drops new songs while DJ Mode is handing back, so stop only once it has
+            LastCallTimer.Action.END -> if (inDj) { dj.abandon(); lastCallEnding = true } else endLastCall()
+        }
+        publish()
+    }
+
+    private suspend fun beginLastCall(inDj: Boolean, fade: Boolean) {
+        player.lastCall = true
+        if (inDj) { dj.lastCall(fadeOthers = true, faders = mix.fader); publishDj() }
+        if (fade) engine.lastCallFade(LastCall.FADE_SEC)
+    }
+
+    private suspend fun endLastCall() {
+        player.stop()
+        player.lastCall = false
+        engine.cancelLastCallFade()  // takes effect when the next party starts: the engine is paused
+        publish()  // inactive now: partyOver() stops the recording, turns alerts back on, releases focus
     }
 
     /** The music ran out: give the phone back (alerts and audio focus). */
@@ -396,12 +449,19 @@ class PartyController(
     override fun djBend(deck: Int, dir: Int) = engine.djBend(deck, dir)
 
     // Discrete actions are engine commands (one producer): the player thread sends them.
-    override fun djPlay(deck: Int, on: Boolean) { scope.launch { engine.djPlay(deck, on); dj.touch(); publishDj() } }
+    override fun djPlay(deck: Int, on: Boolean) {
+        scope.launch {
+            if (on && dj.lastCallLocked) return@launch  // last call wins
+            engine.djPlay(deck, on); dj.touch(); publishDj()
+        }
+    }
     override fun djKeyLock(deck: Int, on: Boolean) {
         setMix(mix.copy(keyLock = mix.keyLock.with(deck, on)))
         scope.launch { engine.djSetKeyLock(deck, on) }
     }
-    override fun djLoop(deck: Int, beats: Int) { scope.launch { engine.djSetLoop(deck, beats) } }
+    override fun djLoop(deck: Int, beats: Int) {
+        scope.launch { if (beats == 0 || !dj.lastCallLocked) engine.djSetLoop(deck, beats) }  // a loop would hold off the end
+    }
     override fun djSync(deck: Int) { scope.launch { engine.djSync(deck) } }
     fun djLoad(deck: Int, t: Track) = scope.launch { dj.loadFromLibrary(deck, t); publishDj(); publish() }
     override fun djBackToStart(deck: Int) { scope.launch { dj.backToStart(deck); publishDj() } }
