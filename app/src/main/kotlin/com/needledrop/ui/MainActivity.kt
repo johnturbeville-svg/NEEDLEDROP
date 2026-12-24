@@ -29,6 +29,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.window.core.layout.WindowWidthSizeClass
+import com.needledrop.domain.PlayOrder
 import com.needledrop.domain.engine.DjStatus
 import com.needledrop.library.PlaylistSummary
 import kotlinx.coroutines.launch
@@ -169,7 +170,8 @@ private fun App(vm: PartyViewModel) {
     val party = @Composable { m: Modifier ->
         PartyScreen(
             s,
-            onStart = { showOrder = true },
+            onStart = { vm.party.start(PlayOrder.ShuffleLibrary) },
+            onSeek = { vm.party.seek(it) },
             onPlayPause = { vm.party.togglePause() },
             onSkip = { vm.party.skip() },
             onVolumeDown = { vm.party.volumeDown() },
