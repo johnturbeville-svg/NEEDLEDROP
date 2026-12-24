@@ -11,6 +11,8 @@
 #include <cstring>
 #include <vector>
 
+#include "nd/alac.h"
+
 namespace {
 
 constexpr int64_t kTimeoutUs = 10000;
@@ -83,7 +85,7 @@ class MediaDecoder final : public nd::Decoder {
     if (frame < 0 || rate_ <= 0) return false;
     const auto us = static_cast<int64_t>(static_cast<double>(frame) * 1e6 / rate_);
     if (AMediaExtractor_seekTo(ex_, us, AMEDIAEXTRACTOR_SEEK_PREVIOUS_SYNC) != AMEDIA_OK) return false;
-    if (AMediaCodec_flush(codec_) != AMEDIA_OK) return false;
+    if (codec_ && AMediaCodec_flush(codec_) != AMEDIA_OK) return false;
     inputDone_ = outputDone_ = error_ = false;
     pending_.clear();
     pendingPos_ = 0;
@@ -107,7 +109,7 @@ class MediaDecoder final : public nd::Decoder {
     rate_ = rate;
     channels_ = ch;
     codec_ = AMediaCodec_createDecoderByType(mime);
-    if (!codec_) return false;
+    if (!codec_) return std::strcmp(mime, "audio/alac") == 0 && configureAlac(track, f);
     AMediaFormat_setInt32(f, kPcmEncoding, kPcmFloat);  // a request; the output format says what we got
     if (AMediaCodec_configure(codec_, f, nullptr, nullptr, 0) != AMEDIA_OK) return false;
     if (AMediaCodec_start(codec_) != AMEDIA_OK) return false;
@@ -115,8 +117,51 @@ class MediaDecoder final : public nd::Decoder {
     return true;
   }
 
+  // Phones without a system ALAC decoder: decode the extractor's packets with Apple's decoder.
+  bool configureAlac(size_t track, AMediaFormat* f) {
+    void* cookie = nullptr;
+    size_t size = 0;
+    if (!AMediaFormat_getBuffer(f, "csd-0", &cookie, &size) || !cookie) return false;
+    alac_ = nd::AlacPacketDecoder::create(static_cast<const uint8_t*>(cookie), size);
+    if (!alac_) return false;
+    AMediaExtractor_selectTrack(ex_, track);
+    return true;
+  }
+
+  bool pumpAlac() {
+    const ssize_t n = AMediaExtractor_getSampleSize(ex_);
+    if (n < 0) {
+      outputDone_ = true;
+      return false;
+    }
+    packet_.resize(static_cast<size_t>(n));
+    if (AMediaExtractor_readSampleData(ex_, packet_.data(), packet_.size()) != n) {
+      error_ = true;
+      return false;
+    }
+    const int64_t pts = AMediaExtractor_getSampleTime(ex_);
+    const int frames = alac_->framesPerPacket();
+    const size_t base = pending_.size();
+    pending_.resize(base + static_cast<size_t>(frames) * 2);
+    const int got = alac_->decode(packet_.data(), packet_.size(), pending_.data() + base, frames);
+    if (got < 0) {
+      pending_.resize(base);
+      error_ = true;
+      return false;
+    }
+    pending_.resize(base + static_cast<size_t>(got) * 2);
+    if (aligning_) {
+      const auto start = static_cast<int64_t>(std::llround(static_cast<double>(pts < 0 ? 0 : pts) * rate_ / 1e6));
+      discard_ = std::max<int64_t>(0, seekTarget_ - start);
+      aligning_ = false;
+    }
+    AMediaExtractor_advance(ex_);
+    return true;
+  }
+
   // Feeds input and takes at most one output buffer. False when nothing more will come (end or error).
   bool pump() {
+    if (alac_) return pumpAlac();
     for (int idle = 0; idle < kMaxIdlePolls; ++idle) {
       if (!inputDone_) feed();
       AMediaCodecBufferInfo info{};
@@ -211,6 +256,8 @@ class MediaDecoder final : public nd::Decoder {
   int rate_ = 0, channels_ = 0;
   int64_t total_ = -1;
   bool floatPcm_ = false, inputDone_ = false, outputDone_ = false, error_ = false;
+  std::unique_ptr<nd::AlacPacketDecoder> alac_;  // set instead of codec_ for ALAC without a system decoder
+  std::vector<uint8_t> packet_;
   std::vector<float> pending_;  // decoded interleaved stereo not yet handed out
   size_t pendingPos_ = 0;
   bool aligning_ = false;
