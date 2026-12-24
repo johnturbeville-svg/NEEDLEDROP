@@ -41,8 +41,10 @@ class Voice {
   double positionSec() const;      // source position (what part of the song is playing)
   void setSpeed(double speed);     // stretched voices only: playback speed, pitch preserved
   double speed() const { return speed_; }
-  void setBands(float low, float high) {  // bass-swap gains; the first call switches the crossover in
+  void setBands(float low, float high) { setEq(low, high, high); }  // beatmix bass swap
+  void setEq(float low, float mid, float high) {  // linear band gains 0..2 (0 = kill); switches the crossover in
     low_ = low;
+    mid_ = mid;
     high_ = high;
     xo_.activate();
   }
@@ -77,7 +79,7 @@ class Voice {
   size_t discard_ = 0;    // stretcher start delay still to drop
   bool rbFinal_ = false;
   Crossover xo_;
-  float low_ = 1.0f, high_ = 1.0f;
+  float low_ = 1.0f, mid_ = 1.0f, high_ = 1.0f;
 };
 
 }  // namespace nd

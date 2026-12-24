@@ -63,7 +63,7 @@ TEST(Crossover, unityGainsAreFlat) {
     auto s = sine(hz, -12, 1.0, kRate);
     nd::Crossover xo(kRate);
     xo.activate();
-    xo.process(s.data(), s.size() / 2, 1.0f, 1.0f);
+    xo.process(s.data(), s.size() / 2, 1.0f, 1.0f, 1.0f);
     EXPECT_NEAR(peak(s.data() + kRate, s.size() / 2), dbToLin(-12), dbToLin(-12) * 0.06) << hz;  // within 0.5 dB
   }
 }
@@ -72,7 +72,7 @@ TEST(Crossover, lowOffRemovesBass) {
   auto s = sine(60, -12, 1.0, kRate);
   nd::Crossover xo(kRate);
   xo.activate();
-  xo.process(s.data(), s.size() / 2, 0.0f, 1.0f);
+  xo.process(s.data(), s.size() / 2, 0.0f, 1.0f, 1.0f);
   EXPECT_LT(linToDb(peak(s.data() + kRate, s.size() / 2)), -12 - 30);
 }
 
@@ -80,6 +80,6 @@ TEST(Crossover, inactiveIsBitExact) {
   auto s = sine(60, -12, 0.2, kRate);
   const auto orig = s;
   nd::Crossover xo(kRate);
-  xo.process(s.data(), s.size() / 2, 0.0f, 0.0f);
+  xo.process(s.data(), s.size() / 2, 0.0f, 0.0f, 0.0f);
   EXPECT_EQ(s, orig);
 }

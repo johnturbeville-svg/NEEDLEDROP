@@ -154,7 +154,7 @@ void Voice::fill() {
 size_t Voice::pull(float* out, size_t frames) {
   const size_t n = rb_ ? pullStretched(out, frames) : ring_.read(out, frames);
   for (size_t i = 0; i < n * 2; ++i) out[i] *= gain_;
-  xo_.process(out, n, low_, high_);
+  xo_.process(out, n, low_, mid_, high_);
   pulled_ += n;
   return n;
 }
