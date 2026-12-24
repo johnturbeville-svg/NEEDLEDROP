@@ -52,6 +52,11 @@ class PrefsSettingsStore(context: Context) : SettingsStore {
             ?: AutoPick.DEFAULT_MIN_SONG_SEC
         set(v) = prefs.edit().putInt("minSongSec", v).apply()
 
+    /** The [com.needledrop.library.LibraryRepository.ANALYZER_VERSION] failed songs were last retried for. */
+    var analyzerVersion: Int
+        get() = prefs.getInt("analyzerVersion", 0)
+        set(v) = prefs.edit().putInt("analyzerVersion", v).apply()
+
     var onboarded: Boolean
         get() = prefs.getBoolean("onboarded", false)
         set(v) = prefs.edit().putBoolean("onboarded", v).apply()
