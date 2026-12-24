@@ -72,8 +72,74 @@ void DjMixer::load(int d, Voice* v) {
   v->setKeyLock(keyLock_[d]);
 }
 
+namespace {
+double wrapPos(double x, double m) { return x - m * std::floor(x / m); }  // [0, m)
+}  // namespace
+
+bool DjMixer::bars(const Deck& a, const Deck& b) {
+  auto sure = [](const Deck& k) { return k.v->grid.downbeatPhase >= 0 && k.v->grid.downbeatPhase <= 3; };
+  return sure(a) && sure(b);
+}
+
+double DjMixer::phase(const Deck& k, double m) {
+  const BeatGrid& g = k.v->grid;
+  const double beats = (k.v->positionSec() - g.firstBeatSec) * g.bpm / 60.0 - (m == 4 ? g.downbeatPhase : 0);
+  return wrapPos(beats, m);
+}
+
 void DjMixer::play(int d, bool on) {
-  if (deck_[d].v && !exiting_) deck_[d].playing = on;
+  Deck& k = deck_[d];
+  if (!k.v || exiting_) return;
+  k.startIn = 0;
+  const Deck& o = deck_[1 - d];
+  if (on && !k.playing && k.syncStart && hasBeats(o) && o.playing) {
+    const double m = bars(k, o) ? 4 : 1;
+    const double ahead = wrapPos(phase(k, m) - phase(o, m), m);  // beats the other deck plays before ours
+    k.startIn = std::llround(ahead * 60.0 / (o.v->grid.bpm * o.v->speed()) * rate_);
+  }
+  if (on) k.syncStart = false;
+  k.playing = on;
+}
+
+void DjMixer::loop(int d, int beats) {
+  Deck& k = deck_[d];
+  if (!hasBeats(k)) return;
+  if (beats <= 0) {
+    k.v->clearLoop();
+    k.loopBeats = 0;
+    return;
+  }
+  const BeatGrid& g = k.v->grid;
+  const double p = 60.0 / g.bpm, len = beats * p;
+  const double nearest = g.firstBeatSec + std::round((k.v->positionSec() - g.firstBeatSec) / p) * p;
+  for (double s : {k.loopBeats > 0 ? k.loopStart : nearest, nearest, nearest + p}) {
+    if (k.v->setLoop(s, len)) {
+      k.loopStart = s;
+      k.loopBeats = beats;
+      return;
+    }
+  }
+}
+
+void DjMixer::sync(int d) {
+  Deck& k = deck_[d];
+  const Deck& o = deck_[1 - d];
+  if (!hasBeats(k) || !hasBeats(o) || k.locked || !k.v->stretched()) return;
+  const double target = o.v->grid.bpm * o.v->speed() / k.v->grid.bpm;
+  const double ratio = std::clamp(target, kMinPitch, kMaxPitch);
+  pitch[d].store(ratio);
+  k.autoBendLeft = 0;
+  if (ratio != target) return;  // tempo cannot match, so neither can the beats
+  if (!k.playing) {
+    k.syncStart = true;
+    return;
+  }
+  if (!o.playing) return;
+  const double m = bars(k, o) ? 4 : 1;
+  double e = wrapPos(phase(k, m) - phase(o, m), m);
+  if (e >= m / 2) e -= m;  // [-m/2, m/2): positive = ours is ahead, slow down
+  k.autoBend = e > 0 ? -1 : 1;
+  k.autoBendLeft = std::llround(std::fabs(e) * 60.0 / (o.v->grid.bpm * o.v->speed()) / kBend * rate_);
 }
 
 void DjMixer::keyLock(int d, bool on) {
@@ -122,7 +188,8 @@ bool DjMixer::render(float* out, int n, float* buf, Voice*& handback) {
     gain_[d] = target;
     if (!k.v) continue;
     if (!k.locked && k.v->stretched()) {
-      const double s = pitch[d].load(std::memory_order_relaxed) * (1.0 + kBend * bend[d].load(std::memory_order_relaxed));
+      const int b = k.autoBendLeft > 0 ? k.autoBend : bend[d].load(std::memory_order_relaxed);
+      const double s = pitch[d].load(std::memory_order_relaxed) * (1.0 + kBend * b);
       if (s != k.v->speed()) k.v->setSpeed(s);
     }
     if (!std::equal(std::begin(eqNow), std::end(eqNow), std::begin(k.eq))) {
@@ -130,14 +197,20 @@ bool DjMixer::render(float* out, int n, float* buf, Voice*& handback) {
       std::copy(std::begin(eqNow), std::end(eqNow), k.eq);
     }
     if (!k.playing) continue;
-    const size_t got = k.v->pull(buf, static_cast<size_t>(n));
+    const auto wait = static_cast<size_t>(std::min<int64_t>(k.startIn, n));  // synced start inside this block
+    k.startIn -= static_cast<int64_t>(wait);
+    if (wait == static_cast<size_t>(n)) continue;
+    k.autoBendLeft = std::max<int64_t>(0, k.autoBendLeft - n);
+    const size_t want = static_cast<size_t>(n) - wait;
+    const size_t got = k.v->pull(buf, want);
     const float step = (target - g0) / static_cast<float>(n);  // ramp across the block: no zipper noise
     for (size_t i = 0; i < got; ++i) {
-      const float g = g0 + step * static_cast<float>(i + 1);
-      out[2 * i] += buf[2 * i] * g;
-      out[2 * i + 1] += buf[2 * i + 1] * g;
+      const size_t f = wait + i;
+      const float g = g0 + step * static_cast<float>(f + 1);
+      out[2 * f] += buf[2 * i] * g;
+      out[2 * f + 1] += buf[2 * i + 1] * g;
     }
-    if (got < static_cast<size_t>(n) && k.v->drained()) clear(d);  // played to its end
+    if (got < want && k.v->drained()) clear(d);  // played to its end
   }
 
   if (exiting_) {
@@ -180,6 +253,7 @@ void DjMixer::publish(int mode) {
     o.live = d == (exiting_ ? exitLive_ : live_);
     o.everLive = k.everLive;
     o.stretched = k.v->stretched() && !k.locked;
+    o.loopBeats = k.loopBeats;
   }
   status_.publish();
 }

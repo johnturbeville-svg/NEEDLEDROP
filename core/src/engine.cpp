@@ -17,7 +17,7 @@ constexpr int kSteerBlock = 256;              // tempo-ramp updates at least thi
 constexpr double kDeckHistorySec = 20.0;      // DJ loops replay from this much of each deck's song
 
 struct Command {
-  enum Type { PlayNow, SetNext, ClearNext, Skip, EnterDj, ExitDj, DjLoad, DjPlay, DjKeyLock } type;
+  enum Type { PlayNow, SetNext, ClearNext, Skip, EnterDj, ExitDj, DjLoad, DjPlay, DjKeyLock, DjLoop, DjSync } type;
   Voice* voice;
   int deck = 0;
   double value = 0;
@@ -285,6 +285,12 @@ struct Engine::Impl final : DjHost {
           break;
         case Command::DjKeyLock:
           if (djMode != 0) dj.keyLock(c.deck, c.value != 0);
+          break;
+        case Command::DjLoop:
+          if (djMode != 0) dj.loop(c.deck, static_cast<int>(c.value));
+          break;
+        case Command::DjSync:
+          if (djMode != 0) dj.sync(c.deck);
           break;
       }
     }
@@ -655,6 +661,15 @@ void Engine::djSetPitch(int deck, double ratio) {
 
 void Engine::djBend(int deck, int dir) {
   if (deck == 0 || deck == 1) impl_->dj.bend[deck].store(std::clamp(dir, -1, 1));
+}
+
+void Engine::djSetLoop(int deck, int beats) {
+  const bool size = beats == 0 || beats == 4 || beats == 8 || beats == 16;
+  if ((deck == 0 || deck == 1) && size) impl_->send({Command::DjLoop, nullptr, deck, static_cast<double>(beats)});
+}
+
+void Engine::djSync(int deck) {
+  if (deck == 0 || deck == 1) impl_->send({Command::DjSync, nullptr, deck});
 }
 
 DjStatus Engine::djStatus() const { return impl_->dj.status(); }

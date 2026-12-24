@@ -94,6 +94,13 @@ class Engine {
   void djSetPitch(int deck, double ratio);                   // clamped to [0.84, 1.16]
   void djBend(int deck, int dir);                            // -1, 0, +1: speed x (1 + dir * 0.04)
   void djSetKeyLock(int deck, bool on);
+  // Loop of 0 (off), 4, 8 or 16 beats from the nearest beat (the next one if the nearest is older than the
+  // deck's 20 s history); while looping, a new size keeps the loop's start when it can. No-op without a grid.
+  void djSetLoop(int deck, int beats);
+  // Matches the deck's tempo to the other deck's effective tempo (clamped to the pitch range) and its beats
+  // (bars when both downbeats are confident): a playing deck bends at 4% until aligned; a stopped deck starts
+  // on the other deck's matching beat (bar) when next played. No-op without both grids or on the taken song.
+  void djSync(int deck);
   DjStatus djStatus() const;  // snapshot published once per render block
 
   void render(float* outStereo, int frames);  // real-time safe when threaded

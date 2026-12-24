@@ -331,3 +331,93 @@ TEST(DjMixer, parameterSpamNeverBlocks) {
   });
   ASSERT_EQ(spam.wait_for(std::chrono::seconds(2)), std::future_status::ready);
 }
+
+TEST(DjMixer, loopHoldsEightBeats) {
+  nd::Engine e(kRate, false);
+  enterWith(e, silence(40, kRate), plain(40));
+  playB(e, clickTrack(evenBeats(120, 0, 40), 40, kRate), gridded(40, 120));
+  while (e.djStatus().deck[1].positionSec < 10.1) renderSec(e, 0.01);
+  e.djSetLoop(1, 8);  // nearest beat 10.0, 8 beats = 4 s
+  double lo = 1e9, hi = 0;
+  for (int i = 0; i < 120; ++i) {
+    renderSec(e, 0.1);
+    lo = std::min(lo, e.djStatus().deck[1].positionSec);
+    hi = std::max(hi, e.djStatus().deck[1].positionSec);
+  }
+  EXPECT_GE(lo, 10.0);
+  EXPECT_LT(lo, 10.5);  // it went round
+  EXPECT_LT(hi, 14.0);
+  EXPECT_GT(hi, 13.5);
+  EXPECT_EQ(e.djStatus().deck[1].loopBeats, 8);
+  e.djSetLoop(1, 0);
+  renderSec(e, 6.0);
+  EXPECT_GT(e.djStatus().deck[1].positionSec, 14.5);
+  EXPECT_EQ(e.djStatus().deck[1].loopBeats, 0);
+}
+
+TEST(DjMixer, syncMatchesTempoAndPhase) {
+  nd::Engine e(kRate, false);
+  enterWith(e, onlyChannel(clickTrack(evenBeats(124, 0, 60), 60, kRate), 0), gridded(60, 124));
+  const double beatA = 60.0 / 124, beatB = 60.0 / 126;
+  const double phA = std::fmod(e.djStatus().deck[0].positionSec / beatA, 1.0);
+  const double firstB = beatB * (1.0 - std::fmod(phA + 0.2, 1.0));  // B starts 0.2 beat ahead of A
+  playB(e, onlyChannel(clickTrack(evenBeats(126, firstB, 40), 40, kRate), 1), gridded(40, 126, firstB));
+  e.djSetFader(1, 1);
+  e.djSetCrossfader(0.5f);
+  e.djSync(1);
+  renderSec(e, 4.0);
+  EXPECT_NEAR(e.djStatus().deck[1].speed, 124.0 / 126, 0.001);
+  const auto s = renderSec(e, 3.0);
+  const auto a = onsets(s, 0, 0.03f), b = onsets(s, 1, 0.03f);
+  ASSERT_GE(b.size(), 5u);
+  for (double t : b) {
+    double best = 1e9;
+    for (double u : a) best = std::min(best, std::fabs(u - t));
+    EXPECT_LE(best, 0.010) << t;
+  }
+}
+
+TEST(DjMixer, syncedStartLandsOnTheBar) {
+  nd::TrackTiming ta = gridded(60, 124, 0.1), tb = gridded(40, 126, 0.3);
+  ta.grid.downbeatPhase = 1;  // A's "one" is its 2nd beat
+  tb.grid.downbeatPhase = 2;
+  nd::Engine e(kRate, false);
+  enterWith(e, onlyChannel(clickTrack(evenBeats(124, 0.1, 60), 60, kRate), 0), ta);
+  const double cueB = 0.3 + 2 * 60.0 / 126 - 0.1;  // just before B's first "one"
+  e.djLoad(1, dec(onlyChannel(clickTrack(evenBeats(126, 0.3, 40), 40, kRate), 1)), 0, tb, 2, cueB);
+  e.djSetFader(1, 1);
+  e.djSetCrossfader(0.5f);
+  e.djSync(1);
+  renderSec(e, 0.737);  // any moment
+  const double pA = e.djStatus().deck[0].positionSec;
+  e.djPlay(1, true);
+  const auto b = onsets(renderSec(e, 3.0), 1, 0.03f);
+  ASSERT_FALSE(b.empty());
+  const double beatA = 60.0 / 124;
+  double best = 1e9;
+  for (int k = 0; k < 40; ++k) best = std::min(best, std::fabs(0.1 + (1 + 4 * k) * beatA - pA - b[0]));
+  EXPECT_LE(best, 0.010);
+  EXPECT_NEAR(e.djStatus().deck[1].speed, 124.0 / 126, 1e-9);
+}
+
+TEST(DjMixer, syncClampsToRange) {
+  nd::Engine e(kRate, false);
+  enterWith(e, clickTrack(evenBeats(140, 0, 60), 60, kRate), gridded(60, 140));
+  e.djLoad(1, dec(clickTrack(evenBeats(100, 0, 30), 30, kRate)), 0, gridded(30, 100), 2, 0);
+  e.djSync(1);
+  renderSec(e, 0.1);
+  EXPECT_NEAR(e.djStatus().deck[1].speed, 1.16, 1e-9);
+}
+
+TEST(DjMixer, gridlessDeckSyncAndLoopAreNoOps) {
+  nd::Engine e(kRate, false);
+  enterWith(e, clickTrack(evenBeats(124, 0, 60), 60, kRate), gridded(60, 124));
+  playB(e, sine(300, -20, 30, kRate), plain(30));
+  e.djSync(1);
+  e.djSetLoop(1, 8);
+  renderSec(e, 5.0);
+  const auto d = e.djStatus().deck[1];
+  EXPECT_EQ(d.speed, 1.0);
+  EXPECT_EQ(d.loopBeats, 0);
+  EXPECT_NEAR(d.positionSec, 5.0, kBlockSec);
+}

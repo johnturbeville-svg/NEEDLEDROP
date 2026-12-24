@@ -41,6 +41,7 @@ class DjMixer {
   static constexpr float kSilent = 0.01f;  // -40 dB effective gain
   static constexpr double kBend = 0.04;
   static constexpr double kExitSec = 1.5;
+  static constexpr double kMinPitch = 0.84, kMaxPitch = 1.16;
 
   DjMixer(int rate, DjHost& host) : rate_(rate), host_(host) { reset(); }
 
@@ -56,6 +57,8 @@ class DjMixer {
   void dropAll();  // retires both decks' songs, no events (DJ Mode left before it began)
   void play(int deck, bool on);
   void keyLock(int deck, bool on);
+  void loop(int deck, int beats);
+  void sync(int deck);
   bool exit();  // starts the handback glide; false (nothing started) when no deck has a song
   // Adds n frames into out (buf: scratch of n stereo frames). When the handback glide ends, returns true
   // and hands the live deck's voice over in `handback` (nullptr if it ended meanwhile).
@@ -72,7 +75,16 @@ class DjMixer {
     bool playing = false, locked = false, everLive = false;
     double quietSec = 0;
     float eq[3] = {1, 1, 1};  // what the voice has been set to
+    int loopBeats = 0;
+    double loopStart = 0;
+    bool syncStart = false;   // synced while stopped: the next play waits for the matching beat
+    int64_t startIn = 0;      // frames until a synced start
+    int autoBend = 0;         // sync's phase correction: bend direction and frames left
+    int64_t autoBendLeft = 0;
   };
+  static bool hasBeats(const Deck& k) { return k.v && k.v->hasGrid && k.v->grid.bpm > 0; }
+  static bool bars(const Deck& a, const Deck& b);
+  static double phase(const Deck& k, double modulo);  // beats (or bars of 4 beats) into the grid
   float targetGain(int d) const;
   double barsLimitSec(const Deck& k) const;
   void clear(int d);  // DeckDone, then drop
