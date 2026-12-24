@@ -23,6 +23,7 @@ fun Waveform(peaks: FloatArray, progress: Float, modifier: Modifier = Modifier) 
     val p = progress.coerceIn(0f, 1f)
     val played = MaterialTheme.colorScheme.primary
     val ahead = MaterialTheme.colorScheme.outlineVariant
+    val k = if (LocalDaylight.current) DAYLIGHT_STROKE_SCALE else 1f
     Canvas(
         modifier.fillMaxWidth().height(56.dp).testTag(Waveform.TAG)
             .semantics { progressBarRangeInfo = ProgressBarRangeInfo(p, 0f..1f) },
@@ -30,7 +31,7 @@ fun Waveform(peaks: FloatArray, progress: Float, modifier: Modifier = Modifier) 
         if (peaks.isEmpty()) return@Canvas
         val step = size.width / peaks.size
         val mid = size.height / 2
-        val stroke = (step * 0.7f).coerceAtLeast(1f)
+        val stroke = (step * 0.7f * k).coerceAtLeast(1f)
         peaks.forEachIndexed { i, v ->
             val x = (i + 0.5f) * step
             val h = (v.coerceIn(0f, 1f) * mid).coerceAtLeast(1f)

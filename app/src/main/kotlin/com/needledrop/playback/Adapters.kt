@@ -51,4 +51,8 @@ class PrefsSettingsStore(context: Context) : SettingsStore {
     var onboarded: Boolean
         get() = prefs.getBoolean("onboarded", false)
         set(v) = prefs.edit().putBoolean("onboarded", v).apply()
+
+    var daylight: Boolean
+        get() = prefs.getBoolean("daylight", false)
+        set(v) = prefs.edit().putBoolean("daylight", v).apply()
 }

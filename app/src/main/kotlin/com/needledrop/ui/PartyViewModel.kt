@@ -29,6 +29,13 @@ class PartyViewModel(app: Application) : AndroidViewModel(app) {
     val sources = MutableStateFlow<List<SourceEntity>>(emptyList())
     val scanning = MutableStateFlow(false)
     val onboarded = MutableStateFlow(graph.settings.onboarded)
+    private val _daylight = MutableStateFlow(graph.settings.daylight)
+    val daylight: StateFlow<Boolean> = _daylight
+
+    fun toggleDaylight() {
+        _daylight.value = !_daylight.value
+        graph.settings.daylight = _daylight.value
+    }
 
     init { refreshLists() }
 

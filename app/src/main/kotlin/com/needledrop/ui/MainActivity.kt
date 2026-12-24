@@ -15,12 +15,10 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Surface
 import androidx.compose.material3.VerticalDivider
 import androidx.compose.material3.adaptive.currentWindowAdaptiveInfo
-import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -41,7 +39,8 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContent {
-            MaterialTheme(colorScheme = darkColorScheme()) {
+            val daylight by vm.daylight.collectAsState()
+            NdTheme(daylight) {
                 Surface(Modifier.fillMaxSize().safeDrawingPadding()) { App(vm) }
             }
         }
@@ -64,6 +63,7 @@ private fun App(vm: PartyViewModel) {
     val onboarded by vm.onboarded.collectAsState()
     var screen by remember { mutableStateOf(Screen.Party) }
     val djs by vm.dj.collectAsState()
+    val daylight by vm.daylight.collectAsState()
     var libraryDeck by remember { mutableStateOf(0) }
     // DJ Mode ended (Auto, safety net, or the party): back to the party. Reads the live value, not the collected
     // one, which can still say PARTY for a frame after the DJ button.
@@ -131,7 +131,8 @@ private fun App(vm: PartyViewModel) {
         BackHandler {}  // leaving DJ Mode is Auto, never an accidental back swipe
         DjScreen(djs, s.displayLatencyMs, vm.party, onLoad = { libraryDeck = it; screen = Screen.Library },
             onAuto = { vm.party.exitDj() }, playing = s.playing, eqName = eq.selected.name, onEq = { eqSheet = false },
-            loadArt = vm.art::load, lastCallAtMs = s.lastCallAtMs, onLastCall = { showLastCall = true })
+            loadArt = vm.art::load, lastCallAtMs = s.lastCallAtMs, onLastCall = { showLastCall = true },
+            daylight = daylight, onDaylight = vm::toggleDaylight)
         eqSheetHost()
         return
     }
@@ -187,6 +188,8 @@ private fun App(vm: PartyViewModel) {
             onEq = { eqSheet = false },
             loadArt = vm.art::load,
             onLastCall = { showLastCall = true },
+            daylight = daylight,
+            onDaylight = vm::toggleDaylight,
         )
     }
     val queue = @Composable { m: Modifier ->

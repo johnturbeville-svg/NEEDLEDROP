@@ -65,7 +65,7 @@ private fun deckName(d: Int) = "deck ${"AB"[d]}"
 @Composable
 fun DjScreen(s: DjUiState, latencyMs: Int, party: DjControls, onLoad: (Int) -> Unit, onAuto: () -> Unit, playing: Boolean = true,
              eqName: String? = null, onEq: () -> Unit = {}, loadArt: suspend (Track) -> ImageBitmap? = { null },
-             lastCallAtMs: Long? = null, onLastCall: (() -> Unit)? = null) {
+             lastCallAtMs: Long? = null, onLastCall: (() -> Unit)? = null, daylight: Boolean = false, onDaylight: (() -> Unit)? = null) {
     // Controls wait for the engine: entering resets the mixer, so a touch before then would be lost.
     val enabled = s.mode == DjStatus.DJ && s.decks.size == 2
     val wide = DjUiLogic.wide(LocalConfiguration.current.screenWidthDp, LocalConfiguration.current.screenHeightDp)
@@ -74,6 +74,7 @@ fun DjScreen(s: DjUiState, latencyMs: Int, party: DjControls, onLoad: (Int) -> U
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             eqName?.let { EqChip(it, onEq) }
             onLastCall?.let { LastCallChip(lastCallAtMs, rememberNowMs(lastCallAtMs != null), it) }
+            onDaylight?.let { SunButton(daylight, it) }
         }
         s.countdownSec?.let {
             Surface(color = MaterialTheme.colorScheme.errorContainer, modifier = Modifier.fillMaxWidth()) {
@@ -142,7 +143,9 @@ private fun DeckWave(d: Int, deck: DeckUi, latencyMs: Int, running: Boolean, loa
         }
     }
     val wave = if (st.live) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.secondary
-    val tick = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f)
+    val sun = LocalDaylight.current
+    val k = if (sun) DAYLIGHT_STROKE_SCALE else 1f
+    val tick = MaterialTheme.colorScheme.onSurface.copy(alpha = if (sun) 0.8f else 0.5f)
     val head = MaterialTheme.colorScheme.error
     Canvas(Modifier.fillMaxWidth().height(64.dp).semantics { contentDescription = "Waveform, ${deckName(d)}" }) {
         val pos = if (moving) heard else LatencyCalibrator.displayPositionSec(st.positionSec, latencyMs)
@@ -160,16 +163,16 @@ private fun DeckWave(d: Int, deck: DeckUi, latencyMs: Int, running: Boolean, loa
                 val i1 = ((from + (px + step) * secPerPx) * pps).toInt().coerceAtMost(peaks.size)
                 var v = 0f
                 for (i in i0 until i1) v = max(v, peaks[i])
-                if (v > 0) drawLine(wave, Offset(px, mid - v * mid), Offset(px, mid + v * mid), strokeWidth = step * 0.8f)
+                if (v > 0) drawLine(wave, Offset(px, mid - v * mid), Offset(px, mid + v * mid), strokeWidth = step * 0.8f * k)
                 px += step
             }
         }
         deck.music?.let { m ->
-            for (k in DjUiLogic.beatTicks(m.firstBeatSec, m.bpm, m.downbeatPhase ?: -1, from, to)) {
-                drawLine(tick, Offset(x(k.sec), 0f), Offset(x(k.sec), size.height), strokeWidth = (if (k.bar) 3 else 1).dp.toPx())
+            for (t in DjUiLogic.beatTicks(m.firstBeatSec, m.bpm, m.downbeatPhase ?: -1, from, to)) {
+                drawLine(tick, Offset(x(t.sec), 0f), Offset(x(t.sec), size.height), strokeWidth = (if (t.bar) 3 else 1).dp.toPx() * k)
             }
         }
-        drawLine(head, Offset(size.width / 2, 0f), Offset(size.width / 2, size.height), strokeWidth = 2.dp.toPx())
+        drawLine(head, Offset(size.width / 2, 0f), Offset(size.width / 2, size.height), strokeWidth = 2.dp.toPx() * k)
     }
 }
 

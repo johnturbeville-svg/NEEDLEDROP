@@ -56,11 +56,14 @@ fun PartyScreen(
     onEq: () -> Unit = {},
     loadArt: suspend (Track) -> ImageBitmap? = { null },
     onLastCall: (() -> Unit)? = null,
+    daylight: Boolean = false,
+    onDaylight: (() -> Unit)? = null,
 ) {
     Column(modifier.fillMaxSize().padding(20.dp), horizontalAlignment = Alignment.CenterHorizontally) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
             Text("Needledrop", style = MaterialTheme.typography.titleLarge)
             Row(verticalAlignment = Alignment.CenterVertically) {
+                onDaylight?.let { SunButton(daylight, it); Spacer(Modifier.width(8.dp)) }
                 FilterChip(selected = s.dndOn, onClick = onDnd, label = { Text(if (s.dndOn) "Alerts muted" else "Mute alerts") })
                 OutlinedButton(onClick = onSettings, modifier = Modifier.padding(start = 8.dp)) { Text("Settings") }
             }
