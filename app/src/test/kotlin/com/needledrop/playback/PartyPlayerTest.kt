@@ -420,4 +420,62 @@ class PartyPlayerTest {
         assertEquals(10L, engine.loads.last().token)
         assertEquals(1, access.openCalls.count { it in 2L..9L })
     }
+
+    @Test
+    fun seekRestartsTheSongAtTheSpot() = runTest {
+        player.start(PlayOrder.ByDateAdded(false))
+        assertTrue(player.seek(90.0))
+        assertEquals(FakeEngine.Load("now", 1, 6.0, Edges(200.0, 90.0, 199.0, 190.0, false)), engine.loads.last())
+    }
+
+    @Test
+    fun seekPastTheEndStopsOneSecondShort() = runTest {
+        player.start(PlayOrder.ByDateAdded(false))
+        player.seek(500.0)
+        assertEquals(198.0, engine.loads.last().edges.leadingSilenceSec, 0.0)
+    }
+
+    @Test
+    fun seekWhilePausedResumes() = runTest {
+        player.start(PlayOrder.ByDateAdded(false))
+        player.pause()
+        player.seek(30.0)
+        assertEquals(PartyPlayer.State.PLAYING, player.state)
+        assertFalse(engine.paused)
+    }
+
+    @Test
+    fun noSeekDuringAMix() = runTest {
+        player.start(PlayOrder.ByDateAdded(false))
+        engine.mixing = true
+        assertFalse(player.canSeek())
+        assertFalse(player.seek(30.0))
+        assertEquals(1, engine.loads.size)
+    }
+
+    @Test
+    fun noSeekInLastCall() = runTest {
+        player.start(PlayOrder.ByDateAdded(false))
+        player.lastCall = true
+        assertFalse(player.seek(30.0))
+        assertEquals(1, engine.loads.size)
+    }
+
+    @Test
+    fun seekReloadsTheNextSong() = runTest {
+        player.start(PlayOrder.ByDateAdded(false))
+        engine.events += EngineEvent.NeedNext(1)
+        player.pump()
+        player.seek(60.0)
+        engine.events += EngineEvent.NeedNext(1)
+        player.pump()
+        assertEquals(FakeEngine.Load("next", 2, 6.0, Edges(200.0, 0.5, 199.0, 190.0, false)), engine.loads.last())
+    }
+
+    @Test
+    fun durationComesFromTheAnalysis() = runTest {
+        access.analyses[1] = analysis(1).copy(durationSec = 215.0)  // the tag says 200 s
+        player.start(PlayOrder.ByDateAdded(false))
+        assertEquals(215.0, player.currentDurationSec!!, 0.0)
+    }
 }

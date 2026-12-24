@@ -60,6 +60,10 @@ data class PartyUiState(
     val dndOn: Boolean = false,
     /** Where the listener is in the current song: engine position minus the speaker delay. */
     val displayPositionSec: Double = 0.0,
+    /** Length of the current song, or null when nothing is playing. */
+    val durationSec: Double? = null,
+    /** The seek bar works: a party song is playing, with no mix between songs and no last call under way. */
+    val seekable: Boolean = false,
     /** Speaker delay applied to everything shown on screen (calibrated, else Oboe's estimate, else 0). */
     val displayLatencyMs: Int = 0,
     val latencyCalibrated: Boolean = false,
@@ -274,6 +278,8 @@ class PartyController(
             nextKind = if (_state.value.active) engine.nextTransitionKind() else -1,
             recordingSec = if (recording()) recorder.elapsedSec else null,
             lastCallAtMs = lastCallTimer.endAtMs,
+            durationSec = player.currentDurationSec,
+            seekable = player.state != PartyPlayer.State.STOPPED && !djActive() && player.canSeek(),
         )
         val active = _state.value.active
         if (wasActive && !active) partyOver()
@@ -385,7 +391,8 @@ class PartyController(
         }
     }
 
-    fun skip() = scope.launch { if (!djActive()) player.skip(); publish() }  // the decks own the music in DJ Mode
+    fun skip() = scope.launch { if (!djActive()) player.skip(); publish() }
+    fun seek(sec: Double) = scope.launch { if (!djActive()) player.seek(sec); publish() }  // the decks own the music in DJ Mode
     /** Bluetooth speaker gone: silence at once, from the caller's thread, so nothing plays out of the phone. */
     fun becomingNoisy(): Job {
         if (_state.value.active) pauseNow()
