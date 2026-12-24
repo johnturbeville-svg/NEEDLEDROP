@@ -173,6 +173,15 @@ JNIEXPORT void JNICALL FN(nativeDjSetKeyLock)(JNIEnv*, jclass, jlong h, jint dec
 }
 JNIEXPORT void JNICALL FN(nativeDjSetLoop)(JNIEnv*, jclass, jlong h, jint deck, jint beats) { H(h)->engine.djSetLoop(deck, beats); }
 JNIEXPORT void JNICALL FN(nativeDjSync)(JNIEnv*, jclass, jlong h, jint deck) { H(h)->engine.djSync(deck); }
+JNIEXPORT void JNICALL FN(nativeDjSetGrid)(JNIEnv*, jclass, jlong h, jint deck, jdouble bpm, jdouble first, jint phase,
+                                           jdouble steadiness) {
+  nd::BeatGrid g;
+  g.bpm = bpm;
+  g.firstBeatSec = first;
+  g.downbeatPhase = phase;
+  g.steadiness = steadiness;
+  H(h)->engine.djSetGrid(deck, g);
+}
 
 // Layout documented in domain DjStatus.fromArray.
 JNIEXPORT jdoubleArray JNICALL FN(nativeDjStatus)(JNIEnv* env, jclass, jlong h) {

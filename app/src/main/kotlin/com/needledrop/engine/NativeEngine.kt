@@ -70,6 +70,8 @@ class NativeEngine : EngineApi, DjApi {
     override fun djSetKeyLock(deck: Int, on: Boolean) = nativeDjSetKeyLock(handle, deck, on)
     override fun djSetLoop(deck: Int, beats: Int) = nativeDjSetLoop(handle, deck, beats)
     override fun djSync(deck: Int) = nativeDjSync(handle, deck)
+    override fun djSetGrid(deck: Int, bpm: Double, firstBeatSec: Double, downbeatPhase: Int, steadiness: Double) =
+        nativeDjSetGrid(handle, deck, bpm, firstBeatSec, downbeatPhase, steadiness)
     override fun djStatus(): DjStatus = DjStatus.fromArray(nativeDjStatus(handle))
     override fun startRecording() = nativeStartRecording(handle)
     override fun stopRecording() = nativeStopRecording(handle)
@@ -142,6 +144,7 @@ class NativeEngine : EngineApi, DjApi {
         @JvmStatic private external fun nativeDjSetKeyLock(h: Long, deck: Int, on: Boolean)
         @JvmStatic private external fun nativeDjSetLoop(h: Long, deck: Int, beats: Int)
         @JvmStatic private external fun nativeDjSync(h: Long, deck: Int)
+        @JvmStatic private external fun nativeDjSetGrid(h: Long, deck: Int, bpm: Double, firstBeatSec: Double, downbeatPhase: Int, steadiness: Double)
         @JvmStatic private external fun nativeDjStatus(h: Long): DoubleArray
         @JvmStatic private external fun nativeStartRecording(h: Long)
         @JvmStatic private external fun nativeStopRecording(h: Long)

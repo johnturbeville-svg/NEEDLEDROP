@@ -123,6 +123,13 @@ void DjMixer::loop(int d, int beats) {
   }
 }
 
+void DjMixer::setGrid(int d, const BeatGrid& g) {
+  Deck& k = deck_[d];
+  if (!k.v) return;
+  k.v->grid = g;
+  k.v->hasGrid = g.bpm > 0;
+}
+
 void DjMixer::sync(int d) {
   Deck& k = deck_[d];
   const Deck& o = deck_[1 - d];

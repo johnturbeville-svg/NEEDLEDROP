@@ -1,8 +1,10 @@
 package com.needledrop.playback
 
 import com.needledrop.domain.LastCall
+import com.needledrop.domain.LatencyCalibrator
 import com.needledrop.domain.PartyQueue
 import com.needledrop.domain.SafetyNet
+import com.needledrop.domain.SongFix
 import com.needledrop.domain.Track
 import com.needledrop.domain.engine.DeckStatus
 import com.needledrop.domain.engine.DjApi
@@ -11,11 +13,12 @@ import com.needledrop.domain.engine.EngineEvent
 import com.needledrop.engine.NativeEngine
 import com.needledrop.library.AnalysisEntity
 import com.needledrop.library.MusicAnalysisEntity
+import com.needledrop.library.TrackOverrideEntity
+import kotlin.math.ceil
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
-import kotlin.math.ceil
 
 data class DeckUi(val track: Track?, val status: DeckStatus, val music: MusicAnalysisEntity?, val waveform: FloatArray?,
                   val cueSec: Double)
@@ -33,6 +36,14 @@ interface DjControls {
     fun djEq(deck: Int, band: Int, value: Float)
     fun djFader(deck: Int, level: Float)
     fun djCrossfader(x: Float)
+    // Fix sheet: the DJ corrects the song's analysis (saved for every later play).
+    fun djFixHalve(deck: Int)
+    fun djFixDouble(deck: Int)
+    fun djFixBpm(deck: Int, bpm: Double)
+    fun djFixOne(deck: Int)
+    fun djFixKey(deck: Int, tonic: Int, minor: Boolean)
+    fun djFixCue(deck: Int)
+    fun djFixReset(deck: Int)
     fun toggleRecording()
     fun togglePause()
 }
@@ -206,6 +217,56 @@ class DjSession(
         abandoning = true
         exitLocked()
     }
+
+    // ---- Fix sheet: each saves the override, re-reads the merged music into the deck, and moves its beats ----
+
+    suspend fun fixHalve(d: Int) = fixGrid(d) { g, _ -> g?.let(SongFix::halve) }
+    suspend fun fixDouble(d: Int) = fixGrid(d) { g, _ -> g?.let(SongFix::double) }
+    /** Tapped tempo: keeps the grid's beats; with no grid, the beat heard now anchors it. */
+    suspend fun fixBpm(d: Int, bpm: Double) = fixGrid(d) { g, heard ->
+        g?.copy(bpm = bpm) ?: SongFix.thisIsTheOne(bpm, heard).copy(downbeatPhase = -1)
+    }
+    suspend fun fixThisIsTheOne(d: Int) = fixGrid(d) { g, heard -> g?.let { SongFix.thisIsTheOne(it.bpm, heard) } }
+
+    suspend fun fixKey(d: Int, tonic: Int, minor: Boolean) = fix(d) { o, _ -> o.copy(keyTonic = tonic, keyMinor = minor) }
+
+    suspend fun fixCueHere(d: Int) = fix(d) { o, s -> o.copy(cueSec = SongFix.snapCue(heardSec(d), grid(s.music))) }
+
+    suspend fun fixReset(d: Int) = lock.withLock {
+        val s = slots.getOrNull(d) ?: return@withLock
+        access.clearOverride(s.track.id)
+        refresh(d, s, gridChanged = true)
+    }
+
+    private suspend fun fixGrid(d: Int, edit: (SongFix.Grid?, heard: Double) -> SongFix.Grid?) = fix(d) { o, s ->
+        val g = edit(grid(s.music), heardSec(d)) ?: return@fix null
+        o.copy(bpm = g.bpm, firstBeatSec = g.firstBeatSec, downbeatPhase = g.downbeatPhase, gridFixed = true)
+    }
+
+    /** [edit] returns the new override, or null to change nothing. */
+    private suspend fun fix(d: Int, edit: (TrackOverrideEntity, Slot) -> TrackOverrideEntity?) = lock.withLock {
+        val s = slots.getOrNull(d) ?: return@withLock
+        val old = access.overrideFor(s.track.id) ?: TrackOverrideEntity(s.track.id)
+        val new = edit(old, s) ?: return@withLock
+        access.saveOverride(new)
+        refresh(d, s, gridChanged = new.bpm != old.bpm || new.firstBeatSec != old.firstBeatSec ||
+            new.downbeatPhase != old.downbeatPhase || new.gridFixed != old.gridFixed)
+    }
+
+    private suspend fun refresh(d: Int, s: Slot, gridChanged: Boolean) {
+        val m = access.musicFor(s.track.id)?.takeIf { !it.failed && it.bpm > 0 }
+        slots[d] = Slot(s.track, s.analysis, m, s.waveform, access.overrideFor(s.track.id)?.cueSec ?: cueSec(s.analysis, m))
+        if (gridChanged) {
+            val g = grid(m) ?: SongFix.Grid(0.0, 0.0, -1)
+            engine.djSetGrid(d, g.bpm, g.firstBeatSec, g.downbeatPhase, m?.steadiness ?: 0.0)
+        }
+        publish(_state.value.countdownSec)
+    }
+
+    /** The song position heard now: what the deck waveform draws under its playhead. */
+    private fun heardSec(d: Int) = LatencyCalibrator.displayPositionSec(status.decks[d].positionSec, latencyMs())
+
+    private fun grid(m: MusicAnalysisEntity?) = m?.takeIf { it.bpm > 0 }?.let { SongFix.Grid(it.bpm, it.firstBeatSec, it.downbeatPhase ?: -1) }
 
     /** Any fader, crossfader or play touch: the safety net stands down for 30 s. */
     fun touch() {

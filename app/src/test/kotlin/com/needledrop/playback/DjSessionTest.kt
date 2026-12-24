@@ -2,6 +2,7 @@ package com.needledrop.playback
 
 import com.needledrop.domain.PartyQueue
 import com.needledrop.domain.PlayOrder
+import com.needledrop.domain.SongFix
 import com.needledrop.domain.Track
 import com.needledrop.domain.engine.DeckStatus
 import com.needledrop.domain.engine.DjApi
@@ -43,6 +44,10 @@ class FakeDjEngine : DjApi {
     val loops = mutableListOf<Pair<Int, Int>>()
     override fun djSetLoop(deck: Int, beats: Int) { loops += deck to beats }
     override fun djSync(deck: Int) {}
+    val grids = mutableMapOf<Int, Pair<SongFix.Grid, Double>>()  // deck -> grid, steadiness
+    override fun djSetGrid(deck: Int, bpm: Double, firstBeatSec: Double, downbeatPhase: Int, steadiness: Double) {
+        grids[deck] = SongFix.Grid(bpm, firstBeatSec, downbeatPhase) to steadiness
+    }
     override fun djStatus() = status
     override fun startRecording() {}
     override fun stopRecording() {}
@@ -69,6 +74,86 @@ class DjSessionTest {
         dj.enter()
         engine.status = DjStatus(DjStatus.DJ, listOf(deck(1, 10.0, playing = true, live = true, gain = 1.0), deck(-1)))
         dj.pump(listOf(EngineEvent.DjEntered(1)))
+    }
+
+    /** Song 2 on deck B with an analysed grid (100 BPM, first beat 0.2, downbeat phase 1, steadiness 0.8). */
+    private suspend fun gridOnB() {
+        access.music[2] = MusicAnalysisEntity(2, failed = false, bpm = 100.0, firstBeatSec = 0.2, steadiness = 0.8, downbeatPhase = 1)
+        entered()
+        engine.status = DjStatus(DjStatus.DJ, listOf(deck(1, 10.0, playing = true, live = true, gain = 1.0), deck(2, 10.55, playing = true)))
+        dj.pump(emptyList())
+    }
+
+    @Test
+    fun fixDoubleWritesOverrideAndUpdatesDeck() = runTest {
+        gridOnB()
+        dj.fixDouble(1)
+        val o = access.overrides[2]!!
+        assertTrue(o.gridFixed)
+        assertEquals(200.0, o.bpm!!, 1e-9)
+        assertEquals(SongFix.Grid(200.0, 0.2, 2) to 1.0, engine.grids[1])
+        assertEquals(200.0, dj.state.value.decks[1].music!!.bpm, 1e-9)
+    }
+
+    @Test
+    fun fixThisIsTheOneUsesHeardPosition() = runTest {
+        gridOnB()
+        engine.status = DjStatus(DjStatus.DJ, listOf(deck(1, 10.0, playing = true, live = true, gain = 1.0), deck(2, 10.65, playing = true)))
+        dj.pump(emptyList())
+        dj.fixThisIsTheOne(1)  // heard = 10.65 - 0.15 latency = 10.5 s
+        val (g, steadiness) = engine.grids[1]!!
+        assertEquals(100.0, g.bpm, 1e-9)
+        assertEquals(0.3, g.firstBeatSec, 1e-9)  // 10.5 - 17 beats of 0.6 s
+        assertEquals(1, g.downbeatPhase)  // beat 17 from the first is the one
+        assertEquals(1.0, steadiness, 0.0)
+        assertTrue(access.overrides[2]!!.gridFixed)
+    }
+
+    @Test
+    fun fixCueHereSnapsToBeat() = runTest {
+        gridOnB()  // heard 10.40 s; beats every 0.6 s from 0.2 -> 10.4 is a beat
+        engine.status = DjStatus(DjStatus.DJ, listOf(deck(1, 10.0, playing = true, live = true, gain = 1.0), deck(2, 10.62, playing = true)))
+        dj.pump(emptyList())  // heard 10.47 -> nearest beat 10.4
+        dj.fixCueHere(1)
+        assertEquals(10.4, access.overrides[2]!!.cueSec!!, 1e-9)
+        assertEquals(10.4, dj.state.value.decks[1].cueSec, 1e-9)
+        assertTrue(engine.grids.isEmpty())
+    }
+
+    @Test
+    fun fixKeyDoesNotTouchGrid() = runTest {
+        gridOnB()
+        dj.fixKey(1, 4, false)
+        val o = access.overrides[2]!!
+        assertEquals(4, o.keyTonic)
+        assertEquals(false, o.keyMinor)
+        assertFalse(o.gridFixed)
+        assertTrue(engine.grids.isEmpty())
+        assertEquals(4, dj.state.value.decks[1].music!!.keyTonic)
+    }
+
+    @Test
+    fun fixResetClearsOverride() = runTest {
+        gridOnB()
+        dj.fixDouble(1)
+        dj.fixCueHere(1)
+        dj.fixReset(1)
+        assertNull(access.overrides[2])
+        assertEquals(SongFix.Grid(100.0, 0.2, 1) to 0.8, engine.grids[1])
+        assertEquals(100.0, dj.state.value.decks[1].music!!.bpm, 1e-9)
+    }
+
+    @Test
+    fun tappedTempoWithoutAGridAnchorsOnTheHeardBeat() = runTest {
+        entered()
+        engine.status = DjStatus(DjStatus.DJ, listOf(deck(1, 10.0, playing = true, live = true, gain = 1.0), deck(2, 10.55, playing = true)))
+        dj.pump(emptyList())
+        dj.fixBpm(1, 120.0)  // heard 10.4 s
+        val (g, steadiness) = engine.grids[1]!!
+        assertEquals(120.0, g.bpm, 1e-9)
+        assertEquals(0.4, g.firstBeatSec, 1e-9)
+        assertEquals(-1, g.downbeatPhase)
+        assertEquals(1.0, steadiness, 0.0)
     }
 
     @Test

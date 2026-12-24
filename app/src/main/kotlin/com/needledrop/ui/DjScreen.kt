@@ -19,7 +19,9 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
@@ -62,12 +64,18 @@ import kotlin.math.max
 
 private fun deckName(d: Int) = "deck ${"AB"[d]}"
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun DjScreen(s: DjUiState, latencyMs: Int, party: DjControls, onLoad: (Int) -> Unit, onAuto: () -> Unit, playing: Boolean = true,
              eqName: String? = null, onEq: () -> Unit = {}, loadArt: suspend (Track) -> ImageBitmap? = { null },
              lastCallAtMs: Long? = null, onLastCall: (() -> Unit)? = null, daylight: Boolean = false, onDaylight: (() -> Unit)? = null) {
     // Controls wait for the engine: entering resets the mixer, so a touch before then would be lost.
     val enabled = s.mode == DjStatus.DJ && s.decks.size == 2
+    var fixing by remember { mutableStateOf<Int?>(null) }
+    fixing?.takeIf { enabled }?.let { d ->
+        ModalBottomSheet(onDismissRequest = { fixing = null }) { FixSheet(s.decks[d], d, party, System::currentTimeMillis) }
+    }
+    val onFix: (Int) -> Unit = { fixing = it }
     val wide = DjUiLogic.wide(LocalConfiguration.current.screenWidthDp, LocalConfiguration.current.screenHeightDp)
     Column(Modifier.fillMaxSize().padding(12.dp).let { if (wide) it else it.verticalScroll(rememberScrollState()) },
         verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -88,11 +96,11 @@ fun DjScreen(s: DjUiState, latencyMs: Int, party: DjControls, onLoad: (Int) -> U
         if (enabled) {
             if (wide) {
                 Row(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    DeckControls(0, s.decks[0], s.mix, party, onLoad, Modifier.weight(1f), s.lastCall)
+                    DeckControls(0, s.decks[0], s.mix, party, onLoad, Modifier.weight(1f), s.lastCall, onFix)
                     VerticalDivider()
                     Mixer(s.mix, party, Modifier.weight(1.2f))
                     VerticalDivider()
-                    DeckControls(1, s.decks[1], s.mix, party, onLoad, Modifier.weight(1f), s.lastCall)
+                    DeckControls(1, s.decks[1], s.mix, party, onLoad, Modifier.weight(1f), s.lastCall, onFix)
                 }
             } else {
                 Mixer(s.mix, party, Modifier.fillMaxWidth())
@@ -103,7 +111,7 @@ fun DjScreen(s: DjUiState, latencyMs: Int, party: DjControls, onLoad: (Int) -> U
                     for (d in 0..1) FilterChip(selected = pager.currentPage == d, onClick = { scope.launch { pager.animateScrollToPage(d) } },
                         label = { Text("Deck ${"AB"[d]}") })
                 }
-                HorizontalPager(pager) { d -> DeckControls(d, s.decks[d], s.mix, party, onLoad, Modifier.fillMaxWidth(), s.lastCall) }
+                HorizontalPager(pager) { d -> DeckControls(d, s.decks[d], s.mix, party, onLoad, Modifier.fillMaxWidth(), s.lastCall, onFix) }
             }
         }
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -178,7 +186,7 @@ private fun DeckWave(d: Int, deck: DeckUi, latencyMs: Int, running: Boolean, loa
 
 @Composable
 private fun DeckControls(d: Int, deck: DeckUi, mix: DjMix, party: DjControls, onLoad: (Int) -> Unit, modifier: Modifier,
-                         lastCall: Boolean = false) {
+                         lastCall: Boolean = false, onFix: (Int) -> Unit = {}) {
     val st = deck.status
     val name = deckName(d)
     val stretch = st.stretched  // false: deck A still on the party's song, which can't change tempo or key here
@@ -216,6 +224,8 @@ private fun DeckControls(d: Int, deck: DeckUi, mix: DjMix, party: DjControls, on
             BendButton("+", "Speed up $name while held", stretch) { party.djBend(d, it) }
             FilterChip(selected = mix.keyLock[d], onClick = { party.djKeyLock(d, !mix.keyLock[d]) }, enabled = stretch,
                 label = { Text("KEY LOCK") }, modifier = Modifier.semantics { contentDescription = "Key lock, $name" })
+            TextButton(onClick = { onFix(d) }, enabled = deck.track != null,
+                modifier = Modifier.semantics { contentDescription = "Fix the song on $name" }) { Text("FIX") }
         }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             for (b in listOf(4, 8, 16)) FilterChip(selected = st.loopBeats == b, enabled = grid && !st.empty,

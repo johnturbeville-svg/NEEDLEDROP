@@ -108,6 +108,8 @@ class Engine {
   // (bars when both downbeats are confident): a playing deck bends at 4% until aligned; a stopped deck starts
   // on the other deck's matching beat (bar) when next played. No-op without both grids or on the taken song.
   void djSync(int deck);
+  // The DJ fixed the song's beat grid: bars, loops and sync follow it from now on (the song keeps playing).
+  void djSetGrid(int deck, const BeatGrid& g);
   DjStatus djStatus() const;  // snapshot published once per render block
 
   void render(float* outStereo, int frames);  // real-time safe when threaded

@@ -19,11 +19,12 @@ constexpr double kLateMixSec = 0.02;          // a beatmix started later than th
 constexpr double kLateFadeSec = 2.0;          // the crossfade used instead
 
 struct Command {
-  enum Type { PlayNow, SetNext, ClearNext, Skip, EnterDj, ExitDj, DjLoad, DjPlay, DjKeyLock, DjLoop, DjSync } type;
+  enum Type { PlayNow, SetNext, ClearNext, Skip, EnterDj, ExitDj, DjLoad, DjPlay, DjKeyLock, DjLoop, DjSync, DjSetGrid } type;
   Voice* voice;
   int deck = 0;
   double value = 0;
   VoiceHistory* hist = nullptr;  // EnterDj: deck A's loop history, allocated on the control thread
+  BeatGrid grid{};               // DjSetGrid
 };
 
 template <typename T>
@@ -336,6 +337,9 @@ struct Engine::Impl final : DjHost {
           break;
         case Command::DjSync:
           if (djMode != 0) dj.sync(c.deck);
+          break;
+        case Command::DjSetGrid:
+          if (djMode != 0) dj.setGrid(c.deck, c.grid);
           break;
       }
     }
@@ -737,6 +741,15 @@ void Engine::djSetLoop(int deck, int beats) {
 
 void Engine::djSync(int deck) {
   if (deck == 0 || deck == 1) impl_->send({Command::DjSync, nullptr, deck});
+}
+
+void Engine::djSetGrid(int deck, const BeatGrid& g) {
+  if (deck != 0 && deck != 1) return;
+  impl_->ctrlDeck[deck].timing.grid = g;  // the party plans from this after DJ Mode
+  impl_->ctrlDeck[deck].timing.hasGrid = g.bpm > 0;
+  Command c{Command::DjSetGrid, nullptr, deck};
+  c.grid = g;
+  impl_->send(c);
 }
 
 DjStatus Engine::djStatus() const { return impl_->dj.status(); }

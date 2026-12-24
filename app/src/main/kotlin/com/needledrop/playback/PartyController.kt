@@ -465,6 +465,13 @@ class PartyController(
     override fun djSync(deck: Int) { scope.launch { engine.djSync(deck) } }
     fun djLoad(deck: Int, t: Track) = scope.launch { dj.loadFromLibrary(deck, t); publishDj(); publish() }
     override fun djBackToStart(deck: Int) { scope.launch { dj.backToStart(deck); publishDj() } }
+    override fun djFixHalve(deck: Int) { scope.launch { dj.fixHalve(deck); publishDj() } }
+    override fun djFixDouble(deck: Int) { scope.launch { dj.fixDouble(deck); publishDj() } }
+    override fun djFixBpm(deck: Int, bpm: Double) { scope.launch { dj.fixBpm(deck, bpm); publishDj() } }
+    override fun djFixOne(deck: Int) { scope.launch { dj.fixThisIsTheOne(deck); publishDj() } }
+    override fun djFixKey(deck: Int, tonic: Int, minor: Boolean) { scope.launch { dj.fixKey(deck, tonic, minor); publishDj() } }
+    override fun djFixCue(deck: Int) { scope.launch { dj.fixCueHere(deck); publishDj() } }
+    override fun djFixReset(deck: Int) { scope.launch { dj.fixReset(deck); publishDj() } }
 
     override fun toggleRecording() {
         scope.launch {
