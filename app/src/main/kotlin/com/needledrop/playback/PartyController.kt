@@ -69,6 +69,8 @@ data class PartyUiState(
     val music: NowPlayingMusic? = null,
     /** Planned transition into [next]: 0 cold, 1 fade, 2 beatmix, -1 none. */
     val nextKind: Int = -1,
+    /** What the last Start is doing or why it played nothing (the only report a phone without adb gives), else null. */
+    val notice: String? = null,
     /** Seconds recorded so far while a set recording runs (it outlives DJ Mode), else null. */
     val recordingSec: Int? = null,
     /** Last call's end time (wall clock), or null when none is set. */
@@ -330,6 +332,8 @@ class PartyController(
         am.abandonAudioFocusRequest(focusRequest)
     }
 
+    private fun report(msg: String) = msg.also { android.util.Log.w("Needledrop", "Start: $it") }
+
     private fun focusGranted() = am.requestAudioFocus(focusRequest) != AudioManager.AUDIOFOCUS_REQUEST_FAILED
 
     private suspend fun apply(a: PlaybackPolicy.Action) {
@@ -344,12 +348,23 @@ class PartyController(
     }
 
     fun start(order: PlayOrder) = scope.launch {
+        _state.value = _state.value.copy(notice = "Starting the party…")
         tracks = library.tracksSnapshot()
         playlists = library.playlists()
-        if (!focusGranted()) return@launch  // e.g. during a phone call
+        if (!focusGranted()) {  // e.g. during a phone call
+            _state.value = _state.value.copy(notice = report("Couldn't get the audio: a call or another app has it."))
+            return@launch
+        }
         am.setStreamVolume(AudioManager.STREAM_MUSIC, am.getStreamMaxVolume(AudioManager.STREAM_MUSIC), 0)
         player.start(order)
-        _state.value = _state.value.copy(active = true)
+        val why = player.problem?.let { p ->
+            if (player.state == PartyPlayer.State.STOPPED && p.startsWith("No songs")) {
+                val avail = tracks.filter { it.available }
+                "$p ${tracks.size} in the library, ${avail.size} available, " +
+                    "${avail.count { AutoPick.eligible(it, settings.minSongSec * 1000L) }} long enough to auto-play."
+            } else p
+        }
+        _state.value = _state.value.copy(active = true, notice = why?.let(::report))
         publish()
         connectSession()
     }

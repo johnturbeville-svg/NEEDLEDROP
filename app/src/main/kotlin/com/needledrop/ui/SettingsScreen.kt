@@ -53,6 +53,7 @@ fun SettingsScreen(
     onMinSongSec: (Int) -> Unit = {},
     eqName: String = "Flat",
     onSpeakerEq: () -> Unit = {},
+    unreadable: Int = 0,
 ) {
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -125,7 +126,7 @@ fun SettingsScreen(
             OutlinedButton(onClick = onRescan, enabled = !scanning) { Text(if (scanning) "Scanning…" else "Rescan") }
         }
         val (done, total) = progress
-        Text("Fast pass $done/$total · Beats & key ${fullProgress.first}/${fullProgress.second}")
+        Text("Fast pass $done/$total${if (unreadable > 0) " ($unreadable couldn't be read)" else ""} · Beats & key ${fullProgress.first}/${fullProgress.second}")
         if (total > 0) LinearProgressIndicator(progress = { done.toFloat() / total }, modifier = Modifier.fillMaxWidth())
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             OutlinedButton(onClick = { onAnalyze(false) }) { Text("Analyze now") }

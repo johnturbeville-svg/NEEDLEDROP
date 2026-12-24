@@ -46,10 +46,12 @@ internal class Prepared(val fd: Int, val ext: String, val gainDb: Double, val ed
                         val analysis: AnalysisEntity, val music: MusicAnalysisEntity?, val cueOverride: Double? = null)
 
 /** Analyzes just in time and opens the file; null if it can't be played (a whole gone source is discarded). */
-internal suspend fun TrackAccess.prepare(t: Track, queue: PartyQueue, gainDb: (lufs: Double) -> Double): Prepared? {
-    val a = analysisFor(t.id) ?: analyzeNow(t.id) ?: return null
-    val ext = extOf(t.id) ?: return null
+internal suspend fun TrackAccess.prepare(t: Track, queue: PartyQueue, why: (String) -> Unit = {},
+                                        gainDb: (lufs: Double) -> Double): Prepared? {
+    val a = analysisFor(t.id) ?: analyzeNow(t.id) ?: return null.also { why("couldn't read or decode the file") }
+    val ext = extOf(t.id) ?: return null.also { why("unknown file type") }
     val fd = openFd(t) ?: run {
+        why("couldn't open the file")
         queue.discardAll(unreachableTracksWith(t))
         return null
     }
@@ -100,7 +102,12 @@ class PartyPlayer(
         engine.setBeatmixAllowed(settings.beatmix)
     }
 
-    private suspend fun prepare(t: Track) = access.prepare(t, queue) { computeGainDb(it, settings.targetLufs()) }
+    private suspend fun prepare(t: Track, why: (String) -> Unit = {}) =
+        access.prepare(t, queue, why) { computeGainDb(it, settings.targetLufs()) }
+
+    /** Why the last start or skip played nothing (shown on screen; the app is otherwise silent about it), else null. */
+    var problem: String? = null
+        private set
 
     suspend fun start(order: PlayOrder) {
         queue.start(order)
@@ -111,10 +118,18 @@ class PartyPlayer(
 
     /** Plays queue.current right away (fading out whatever is playing), skipping unplayable songs. */
     private suspend fun playCurrent() {
+        var failed = 0
+        var last = ""
         repeat(MAX_ATTEMPTS) {
-            val t = queue.current ?: run { state = State.STOPPED; return }
-            val p = prepare(t)
+            val t = queue.current ?: run {
+                state = State.STOPPED
+                problem = if (failed == 0) "No songs to play." else "Couldn't play $failed songs in a row. Last: $last."
+                return
+            }
+            var reason = ""
+            val p = prepare(t) { reason = it }
             if (p != null) {
+                problem = null
                 engine.playNow(p.fd, p.ext, p.gainDb, p.edges, t.id)
                 engine.setMasterGain(gainFor(settings.volume))
                 if (state == State.PAUSED || engineStopped) engine.resume()
@@ -123,9 +138,12 @@ class PartyPlayer(
                 state = State.PLAYING
                 return
             }
+            failed++
+            last = "${t.title} (.${access.extOf(t.id) ?: "?"}): $reason"
             queue.advance()
         }
         state = State.STOPPED
+        problem = "Couldn't play $failed songs in a row. Last: $last."
     }
 
     private suspend fun preloadNext() {

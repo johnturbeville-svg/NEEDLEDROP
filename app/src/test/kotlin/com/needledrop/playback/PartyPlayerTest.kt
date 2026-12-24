@@ -316,6 +316,37 @@ class PartyPlayerTest {
     }
 
     @Test
+    fun everySongFailingSaysHowManyAndWhy() = runTest {
+        access.analyses.clear()  // nothing analysed and nothing decodes
+        player.start(PlayOrder.ByDateAdded(false))
+        assertEquals(PartyPlayer.State.STOPPED, player.state)
+        assertEquals("Couldn't play 10 songs in a row. Last: S10 (.mp3): couldn't read or decode the file.", player.problem)
+    }
+
+    @Test
+    fun unopenableSongsSayWhy() = runTest {
+        access.unopenable += lib.map { it.id }
+        player.start(PlayOrder.ByDateAdded(false))
+        assertEquals("Couldn't play 10 songs in a row. Last: S10 (.mp3): couldn't open the file.", player.problem)
+    }
+
+    @Test
+    fun noSongsToPlaySaysSo() = runTest {
+        val empty = PartyPlayer(engine, access, PartyQueue({ emptyList() }, { emptyMap() }, Random(1)), settings,
+            computeGainDb = { lufs, target -> target - lufs }, gainFor = { it.level / 100f })
+        empty.start(PlayOrder.ShuffleLibrary)
+        assertEquals("No songs to play.", empty.problem)
+    }
+
+    @Test
+    fun aSongThatPlaysClearsTheProblem() = runTest {
+        access.unopenable += 1L
+        player.start(PlayOrder.ByDateAdded(false))
+        assertEquals(2L, engine.loads.single().token)
+        assertEquals(null, player.problem)
+    }
+
+    @Test
     fun unopenableFileIsDiscarded() = runTest {
         access.unopenable += 2L
         player.start(PlayOrder.ByDateAdded(false))

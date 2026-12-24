@@ -217,6 +217,8 @@ class LibraryRepository(
 
     fun fullAnalysisProgress(): Flow<Pair<Int, Int>> = combine(dao.fullAnalyzedCount(), dao.trackCount()) { a, t -> a to t }
 
+    /** Songs the fast pass opened but could not decode. */
+    fun analysisFailures(): Flow<Int> = dao.failedCount()
     fun analysisProgress(): Flow<Pair<Int, Int>> = combine(dao.analyzedCount(), dao.trackCount()) { a, t -> a to t }
 
     suspend fun playlistSummaries(): List<PlaylistSummary> = dao.playlists().map { PlaylistSummary(it.id, it.name, it.readOnly) }

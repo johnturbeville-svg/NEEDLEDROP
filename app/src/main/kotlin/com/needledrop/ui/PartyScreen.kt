@@ -75,6 +75,7 @@ fun PartyScreen(
         Spacer(Modifier.weight(1f))
         if (!s.active || s.current == null) {
             Text("Ready when you are", style = MaterialTheme.typography.headlineSmall)
+            s.notice?.let { Text(it, Modifier.padding(top = 8.dp), style = MaterialTheme.typography.bodyLarge, textAlign = TextAlign.Center) }
             Spacer(Modifier.height(16.dp))
             Button(onClick = onStart) { Text("Start the party") }
         } else {

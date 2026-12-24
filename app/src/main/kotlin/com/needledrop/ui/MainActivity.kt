@@ -57,6 +57,7 @@ private fun App(vm: PartyViewModel) {
     val tracks by vm.tracks.collectAsState()
     val progress by vm.progress.collectAsState()
     val fullProgress by vm.fullProgress.collectAsState()
+    val unreadable by vm.unreadable.collectAsState()
     val sources by vm.sources.collectAsState()
     val playlists by vm.playlists.collectAsState()
     val scanning by vm.scanning.collectAsState()
@@ -158,6 +159,7 @@ private fun App(vm: PartyViewModel) {
             onMinSongSec = { vm.party.setMinSongSec(it) },
             eqName = eq.selected.name,
             onSpeakerEq = { eqSheet = true },
+            unreadable = unreadable,
         )
         eqSheetHost()
         return

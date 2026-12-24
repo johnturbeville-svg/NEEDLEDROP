@@ -161,6 +161,7 @@ interface LibraryDao {
     )
     suspend fun pendingAnalysis(limit: Int): List<Long>
     @Query("SELECT COUNT(*) FROM analysis WHERE trackId IN (SELECT id FROM tracks)") fun analyzedCount(): Flow<Int>
+    @Query("SELECT COUNT(*) FROM analysis WHERE failed AND trackId IN (SELECT id FROM tracks)") fun failedCount(): Flow<Int>
     @Query("SELECT COUNT(*) FROM tracks") fun trackCount(): Flow<Int>
     @Query("DELETE FROM analysis WHERE trackId NOT IN (SELECT id FROM tracks)") suspend fun deleteOrphanAnalysis()
     @Query("DELETE FROM music_analysis WHERE trackId NOT IN (SELECT id FROM tracks)") suspend fun deleteOrphanMusic()

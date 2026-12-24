@@ -18,6 +18,15 @@ class SettingsScreenTest {
     @get:Rule val rule = createComposeRule()
 
     @Test
+    fun showsHowManySongsCouldNotBeRead() {
+        rule.setContent {
+            SettingsScreen(false, VolumeSettings.DEFAULT, emptyList(), 1800 to 1800, 0 to 1800, false, emptyList(),
+                {}, {}, {}, {}, {}, {}, {}, {}, {}, unreadable = 1795)
+        }
+        rule.onNodeWithText("Fast pass 1800/1800 (1795 couldn't be read) · Beats & key 0/1800").performScrollTo()
+    }
+
+    @Test
     fun shortSongChipsSelectValue() {
         var picked: Int? = null
         rule.setContent {
