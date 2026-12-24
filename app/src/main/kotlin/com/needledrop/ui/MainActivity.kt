@@ -72,6 +72,11 @@ private fun App(vm: PartyViewModel) {
     }
     var showOrder by remember { mutableStateOf(false) }
     var showQueue by remember { mutableStateOf(false) }
+    val eq by vm.party.eq.collectAsState()
+    var eqSheet by remember { mutableStateOf<Boolean?>(null) }  // null: hidden; true: from Settings (rename / delete)
+    val eqSheetHost = @Composable {
+        eqSheet?.let { manage -> ModalBottomSheet(onDismissRequest = { eqSheet = null }) { EqSheet(eq, vm.party, manage) } }
+    }
     var exporting by remember { mutableStateOf<PlaylistSummary?>(null) }
     val scope = rememberCoroutineScope()
 
@@ -120,7 +125,8 @@ private fun App(vm: PartyViewModel) {
     if (screen == Screen.Dj) {
         BackHandler {}  // leaving DJ Mode is Auto, never an accidental back swipe
         DjScreen(djs, s.displayLatencyMs, vm.party, onLoad = { libraryDeck = it; screen = Screen.Library },
-            onAuto = { vm.party.exitDj() }, playing = s.playing)
+            onAuto = { vm.party.exitDj() }, playing = s.playing, eqName = eq.selected.name, onEq = { eqSheet = false })
+        eqSheetHost()
         return
     }
 
@@ -143,7 +149,10 @@ private fun App(vm: PartyViewModel) {
             onBeatmix = { vm.party.setBeatmix(it) },
             minSongSec = s.minSongSec,
             onMinSongSec = { vm.party.setMinSongSec(it) },
+            eqName = eq.selected.name,
+            onSpeakerEq = { eqSheet = true },
         )
+        eqSheetHost()
         return
     }
 
@@ -168,6 +177,8 @@ private fun App(vm: PartyViewModel) {
             modifier = m,
             onDj = { vm.party.enterDj(); screen = Screen.Dj },
             onStopRecording = { vm.party.toggleRecording() },
+            eqName = eq.selected.name,
+            onEq = { eqSheet = false },
         )
     }
     val queue = @Composable { m: Modifier ->
@@ -185,6 +196,7 @@ private fun App(vm: PartyViewModel) {
         party(Modifier)
     }
 
+    eqSheetHost()
     if (showQueue) ModalBottomSheet(onDismissRequest = { showQueue = false }) { queue(Modifier) }
     if (showOrder) ModalBottomSheet(onDismissRequest = { showOrder = false }) {
         OrderPicker(tracks, playlists, onPick = {

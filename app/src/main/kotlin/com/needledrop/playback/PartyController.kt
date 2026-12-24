@@ -80,7 +80,7 @@ class PartyController(
     private val library: LibraryRepository,
     files: FileAccess,
     val settings: PrefsSettingsStore,
-) : DjControls {
+) : DjControls, EqControls {
     private val thread = Executors.newSingleThreadExecutor { Thread(it, "needledrop-player") }.asCoroutineDispatcher()
     private val scope = CoroutineScope(SupervisorJob() + thread)
     private val am = context.getSystemService(AudioManager::class.java)
@@ -90,7 +90,18 @@ class PartyController(
     @Volatile private var tracks: List<Track> = emptyList()
     @Volatile private var playlists: Map<Long, List<Long>> = emptyMap()
     @Volatile private var engineCreated = false
-    private val engine by lazy { NativeEngine().also { engineCreated = true } }
+    private val eqBinding: SpeakerEqBinding = SpeakerEqStore(context).let { store ->
+        SpeakerEqBinding(store.load(), save = store::save, newId = { java.util.UUID.randomUUID().toString() },
+            apply = { p -> if (engineCreated) engine.setSpeakerEq(p.gainsDb.toFloatArray(), p.mono) })
+    }
+    /** Speaker EQ presets and the one playing now. */
+    val eq: StateFlow<EqUiState> = eqBinding.state
+    private val engine: NativeEngine by lazy {
+        NativeEngine().also { e ->
+            engineCreated = true
+            eqBinding.current().let { e.setSpeakerEq(it.gainsDb.toFloatArray(), it.mono) }
+        }
+    }
     private var outputOn = false
     private var outputIdleSinceMs = 0L
     private var lastOutputAttemptMs = 0L
@@ -172,7 +183,16 @@ class PartyController(
         if (st.displayLatencyMs != ms || st.latencyCalibrated != (calibrated != null) || st.outputName != name) {
             _state.value = st.copy(displayLatencyMs = ms, latencyCalibrated = calibrated != null, outputName = name)
         }
+        // a speaker without a name gets Flat: its picks can't be told apart from other nameless speakers
+        device()?.let { d -> eqBinding.onSpeaker(d.productName.takeIf { it.isNotBlank() }?.let { OutputLatencyStore.deviceKey(d.type, it) }) }
     }
+
+    override fun eqSelect(id: String) = eqBinding.eqSelect(id)
+    override fun eqGain(band: Int, db: Float) = eqBinding.eqGain(band, db)
+    override fun eqMono(on: Boolean) = eqBinding.eqMono(on)
+    override fun eqNew() = eqBinding.eqNew()
+    override fun eqRename(id: String, name: String) = eqBinding.eqRename(id, name)
+    override fun eqDelete(id: String) = eqBinding.eqDelete(id)
 
     /** Pauses the party and plays calibration clicks on the current output until [finishCalibration]. */
     fun startCalibration() = scope.launch {

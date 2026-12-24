@@ -61,12 +61,14 @@ import kotlin.math.max
 private fun deckName(d: Int) = "deck ${"AB"[d]}"
 
 @Composable
-fun DjScreen(s: DjUiState, latencyMs: Int, party: DjControls, onLoad: (Int) -> Unit, onAuto: () -> Unit, playing: Boolean = true) {
+fun DjScreen(s: DjUiState, latencyMs: Int, party: DjControls, onLoad: (Int) -> Unit, onAuto: () -> Unit, playing: Boolean = true,
+             eqName: String? = null, onEq: () -> Unit = {}) {
     // Controls wait for the engine: entering resets the mixer, so a touch before then would be lost.
     val enabled = s.mode == DjStatus.DJ && s.decks.size == 2
     val wide = DjUiLogic.wide(LocalConfiguration.current.screenWidthDp, LocalConfiguration.current.screenHeightDp)
     Column(Modifier.fillMaxSize().padding(12.dp).let { if (wide) it else it.verticalScroll(rememberScrollState()) },
         verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        eqName?.let { EqChip(it, onEq) }
         s.countdownSec?.let {
             Surface(color = MaterialTheme.colorScheme.errorContainer, modifier = Modifier.fillMaxWidth()) {
                 Text("Auto-mixing in $it s · touch a fader or play to keep mixing", Modifier.padding(12.dp))

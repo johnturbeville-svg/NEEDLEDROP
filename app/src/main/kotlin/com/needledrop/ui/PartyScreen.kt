@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.FilledTonalButton
@@ -40,11 +41,14 @@ fun PartyScreen(
     modifier: Modifier = Modifier,
     onDj: () -> Unit = {},
     onStopRecording: () -> Unit = {},
+    eqName: String? = null,
+    onEq: () -> Unit = {},
 ) {
     Column(modifier.fillMaxSize().padding(20.dp), horizontalAlignment = Alignment.CenterHorizontally) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
             Text("Needledrop", style = MaterialTheme.typography.titleLarge)
-            Row {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                eqName?.let { EqChip(it, onEq); Spacer(Modifier.width(8.dp)) }
                 FilterChip(selected = s.dndOn, onClick = onDnd, label = { Text(if (s.dndOn) "Alerts muted" else "Mute alerts") })
                 OutlinedButton(onClick = onSettings, modifier = Modifier.padding(start = 8.dp)) { Text("Settings") }
             }

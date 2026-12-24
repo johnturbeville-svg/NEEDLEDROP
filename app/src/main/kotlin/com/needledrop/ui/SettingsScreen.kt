@@ -51,6 +51,8 @@ fun SettingsScreen(
     onBeatmix: (Boolean) -> Unit = {},
     minSongSec: Int = AutoPick.DEFAULT_MIN_SONG_SEC,
     onMinSongSec: (Int) -> Unit = {},
+    eqName: String = "Flat",
+    onSpeakerEq: () -> Unit = {},
 ) {
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -87,6 +89,13 @@ fun SettingsScreen(
                 Text("Keeps the beat display in time with what you hear. Calibrate once per speaker.", style = MaterialTheme.typography.bodySmall)
             }
             OutlinedButton(onClick = onCalibrate) { Text("Calibrate") }
+        }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text("Speaker EQ: $eqName")
+                Text("Named presets, remembered for each speaker. Rename or delete them here.", style = MaterialTheme.typography.bodySmall)
+            }
+            OutlinedButton(onClick = onSpeakerEq) { Text("Edit") }
         }
         HorizontalDivider()
         Text("Volume steps")
