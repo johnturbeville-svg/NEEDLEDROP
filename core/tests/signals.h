@@ -1,0 +1,87 @@
+// Test-only synthetic signal helpers (interleaved float stereo).
+#pragma once
+#include <algorithm>
+#include <cmath>
+#include <cstring>
+#include <vector>
+
+#include "nd/decoder.h"
+
+namespace ndtest {
+
+inline double dbToLin(double db) { return std::pow(10.0, db / 20.0); }
+inline double linToDb(double v) { return 20.0 * std::log10(std::max(v, 1e-12)); }
+
+inline std::vector<float> sine(double hz, double dbfs, double seconds, int rate) {
+  const auto frames = static_cast<size_t>(seconds * rate);
+  std::vector<float> out(frames * 2);
+  const double amp = dbToLin(dbfs);
+  for (size_t i = 0; i < frames; ++i) {
+    const float v = static_cast<float>(amp * std::sin(2.0 * M_PI * hz * static_cast<double>(i) / rate));
+    out[2 * i] = v;
+    out[2 * i + 1] = v;
+  }
+  return out;
+}
+
+inline std::vector<float> silence(double seconds, int rate) {
+  return std::vector<float>(static_cast<size_t>(seconds * rate) * 2, 0.0f);
+}
+
+// Applies a fade that is linear in dB from 0 dB at startSec to endDb at endSec,
+// and silences everything after endSec.
+inline std::vector<float> dbFade(std::vector<float> v, double startSec, double endSec, double endDb, int rate) {
+  const size_t frames = v.size() / 2;
+  for (size_t i = 0; i < frames; ++i) {
+    const double t = static_cast<double>(i) / rate;
+    double g = 1.0;
+    if (t >= endSec) g = 0.0;
+    else if (t > startSec) g = dbToLin(endDb * (t - startSec) / (endSec - startSec));
+    v[2 * i] = static_cast<float>(v[2 * i] * g);
+    v[2 * i + 1] = static_cast<float>(v[2 * i + 1] * g);
+  }
+  return v;
+}
+
+template <typename... Vs>
+std::vector<float> concat(const std::vector<float>& first, const Vs&... rest) {
+  std::vector<float> out = first;
+  (out.insert(out.end(), rest.begin(), rest.end()), ...);
+  return out;
+}
+
+inline float peak(const float* s, size_t n) {
+  float p = 0.0f;
+  for (size_t i = 0; i < n; ++i) p = std::max(p, std::fabs(s[i]));
+  return p;
+}
+
+class VectorDecoder : public nd::Decoder {
+ public:
+  VectorDecoder(std::vector<float> samples, int rate, int64_t failAfterFrames = -1)
+      : s_(std::move(samples)), rate_(rate), failAfter_(failAfterFrames) {}
+  int sampleRate() const override { return rate_; }
+  int64_t totalFrames() const override { return static_cast<int64_t>(s_.size() / 2); }
+  int64_t read(float* out, int64_t frames) override {
+    if (failAfter_ >= 0 && pos_ >= failAfter_) return -1;
+    int64_t avail = totalFrames() - pos_;
+    if (failAfter_ >= 0) avail = std::min(avail, failAfter_ - pos_);
+    const int64_t n = std::max<int64_t>(0, std::min(frames, avail));
+    std::memcpy(out, s_.data() + pos_ * 2, static_cast<size_t>(n) * 2 * sizeof(float));
+    pos_ += n;
+    return n;
+  }
+  bool seekToFrame(int64_t frame) override {
+    if (frame < 0 || frame > totalFrames()) return false;
+    pos_ = frame;
+    return true;
+  }
+
+ private:
+  std::vector<float> s_;
+  int rate_;
+  int64_t failAfter_;
+  int64_t pos_ = 0;
+};
+
+}  // namespace ndtest

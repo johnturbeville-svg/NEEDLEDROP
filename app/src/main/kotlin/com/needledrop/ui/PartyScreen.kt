@@ -1,0 +1,82 @@
+package com.needledrop.ui
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.material3.Button
+import androidx.compose.material3.FilledIconButton
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.needledrop.playback.PartyUiState
+
+@Composable
+fun PartyScreen(
+    s: PartyUiState,
+    onStart: () -> Unit,
+    onPlayPause: () -> Unit,
+    onSkip: () -> Unit,
+    onVolumeDown: () -> Unit,
+    onVolumeUp: () -> Unit,
+    onDnd: () -> Unit,
+    onOrder: () -> Unit,
+    onQueue: (() -> Unit)?,
+    onSettings: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Column(modifier.fillMaxSize().padding(20.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+            Text("Needledrop", style = MaterialTheme.typography.titleLarge)
+            Row {
+                FilterChip(selected = s.dndOn, onClick = onDnd, label = { Text(if (s.dndOn) "Alerts muted" else "Mute alerts") })
+                OutlinedButton(onClick = onSettings, modifier = Modifier.padding(start = 8.dp)) { Text("Settings") }
+            }
+        }
+        Spacer(Modifier.weight(1f))
+        if (!s.active || s.current == null) {
+            Text("Ready when you are", style = MaterialTheme.typography.headlineSmall)
+            Spacer(Modifier.height(16.dp))
+            Button(onClick = onStart) { Text("Start the party") }
+        } else {
+            val t = s.current
+            Text(t.title, style = MaterialTheme.typography.headlineMedium, textAlign = TextAlign.Center, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            Text(t.artist, style = MaterialTheme.typography.titleMedium)
+            Text(listOfNotNull(t.album, t.year?.toString()).joinToString(" · "), style = MaterialTheme.typography.bodyMedium)
+            Spacer(Modifier.height(12.dp))
+            Text(PartyUiLogic.musicInfoPlaceholder(), style = MaterialTheme.typography.bodySmall)
+            Spacer(Modifier.height(12.dp))
+            Text(PartyUiLogic.nextLabel(s.next, s.secondsToNext), style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Spacer(Modifier.height(20.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(16.dp), verticalAlignment = Alignment.CenterVertically) {
+                FilledIconButton(onClick = onPlayPause, modifier = Modifier.size(72.dp)) { Text(if (s.playing) "❚❚" else "▶", fontSize = 26.sp) }
+                FilledTonalButton(onClick = onSkip) { Text("Skip ⏭") }
+            }
+        }
+        Spacer(Modifier.weight(1f))
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            OutlinedButton(onClick = onVolumeDown) { Text("−", fontSize = 22.sp) }
+            Text("Vol ${PartyUiLogic.volumeLabel(s.volume)}", style = MaterialTheme.typography.titleMedium)
+            OutlinedButton(onClick = onVolumeUp) { Text("+", fontSize = 22.sp) }
+        }
+        Spacer(Modifier.height(12.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            OutlinedButton(onClick = onOrder) { Text("Play order") }
+            if (onQueue != null) OutlinedButton(onClick = onQueue) { Text("Up next") }
+        }
+    }
+}
