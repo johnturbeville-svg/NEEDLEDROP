@@ -9,6 +9,8 @@ import com.needledrop.domain.engine.EngineApi
 import com.needledrop.domain.engine.EngineEvent
 import com.needledrop.library.AnalysisEntity
 import com.needledrop.library.MusicAnalysisEntity
+import com.needledrop.library.Overrides
+import com.needledrop.library.TrackOverrideEntity
 import org.junit.Assert.assertFalse
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
@@ -34,7 +36,14 @@ class FakeEngine : EngineApi {
     override fun pause() { paused = true }
     override fun resume() { paused = false }
     override fun setMasterGain(linear: Float) { lastMasterGain = linear }
-    override fun positionSec() = 0.0
+    var eq: Pair<List<Float>, Boolean>? = null
+    var fadeSec: Double? = null
+    var fadeCancelled = 0
+    override fun setSpeakerEq(gainsDb: FloatArray, mono: Boolean) { eq = gainsDb.toList() to mono }
+    override fun lastCallFade(seconds: Double) { fadeSec = seconds }
+    override fun cancelLastCallFade() { fadeCancelled++ }
+    var position = 0.0
+    override fun positionSec() = position
     override fun nextTransitionAtSec() = -1.0
     override fun pollEvents(): List<EngineEvent> = events.toList().also { events.clear() }
 }
@@ -47,7 +56,11 @@ class FakeAccess : TrackAccess {
     val goneSource = mutableSetOf<Long>()
     val openCalls = mutableListOf<Long>()
     val music = mutableMapOf<Long, MusicAnalysisEntity>()
-    override suspend fun musicFor(trackId: Long) = music[trackId]
+    val overrides = mutableMapOf<Long, TrackOverrideEntity>()
+    override suspend fun musicFor(trackId: Long) = Overrides.merge(trackId, music[trackId], overrides[trackId])
+    override suspend fun overrideFor(trackId: Long) = overrides[trackId]
+    override suspend fun saveOverride(o: TrackOverrideEntity) { overrides[o.trackId] = o }
+    override suspend fun clearOverride(trackId: Long) { overrides.remove(trackId) }
     override suspend fun analysisFor(trackId: Long) = analyses[trackId]
     override suspend fun analyzeNow(trackId: Long): AnalysisEntity? { jitCalls += trackId; return jit[trackId]?.also { analyses[trackId] = it } }
     override suspend fun openFd(track: Track): Int? { openCalls += track.id; return if (track.id in unopenable) null else 7 }
@@ -61,6 +74,7 @@ class FakeSettings(boost: Boolean = false, beatmix: Boolean = true) : SettingsSt
     override var partyBoost = boost
     override var beatmix = beatmix
     override var volume = VolumeSettings(100, 60, null)
+    override var minSongSec = 0
 }
 
 fun analysis(id: Long, lufs: Double = -20.0) = AnalysisEntity(id, failed = false, integratedLufs = lufs, durationSec = 200.0,
@@ -78,6 +92,74 @@ class PartyPlayerTest {
     fun startPlaysCurrentWithTargetGain() = runTest {
         player.start(PlayOrder.ByDateAdded(false))
         assertEquals(FakeEngine.Load("now", 1, 6.0, Edges(200.0, 0.5, 199.0, 190.0, false)), engine.loads.single())
+    }
+
+    @Test
+    fun cueOverrideBecomesPartyStart() = runTest {
+        access.overrides[1] = TrackOverrideEntity(1, cueSec = 12.0)
+        player.start(PlayOrder.ByDateAdded(false))
+        assertEquals(12.0, engine.loads.single().edges.leadingSilenceSec, 0.0)
+    }
+
+    @Test
+    fun lastCallStopsPreloadingAndEndsOnQueueEmpty() = runTest {
+        player.start(PlayOrder.ByDateAdded(false))
+        engine.events += EngineEvent.NeedNext(1)
+        player.pump()
+        assertEquals("next", engine.loads.last().kind)
+        val cleared = engine.cleared
+        player.lastCall = true
+        assertEquals(cleared + 1, engine.cleared)
+        val loads = engine.loads.size
+        engine.events += EngineEvent.NeedNext(1)
+        player.pump()
+        assertEquals(loads, engine.loads.size)
+        engine.events += EngineEvent.QueueEmpty(0)
+        player.pump()
+        assertEquals(PartyPlayer.State.STOPPED, player.state)
+        assertEquals(loads, engine.loads.size)
+        assertTrue(engine.paused)
+    }
+
+    @Test
+    fun cancelLastCallPreloadsAgain() = runTest {
+        player.start(PlayOrder.ByDateAdded(false))
+        player.lastCall = true
+        player.lastCall = false
+        engine.events += EngineEvent.NeedNext(1)
+        player.pump()
+        assertEquals(FakeEngine.Load("next", 2, 6.0, Edges(200.0, 0.5, 199.0, 190.0, false)), engine.loads.last())
+    }
+
+    @Test
+    fun cancelLastCallPreloadsWithoutWaitingForTheEngine() = runTest {
+        player.start(PlayOrder.ByDateAdded(false))
+        player.lastCall = true
+        engine.events += EngineEvent.NeedNext(1)  // ignored: last call
+        player.pump()
+        player.lastCall = false
+        player.pump()  // NeedNext only comes once per song
+        assertEquals("next", engine.loads.last().kind)
+    }
+
+    @Test
+    fun remainingSecUsesEndOfAudio() = runTest {
+        access.analyses[1] = analysis(1).copy(endOfAudioSec = 200.0)
+        assertEquals(null, player.remainingSec())
+        player.start(PlayOrder.ByDateAdded(false))
+        engine.position = 150.0
+        assertEquals(50.0, player.remainingSec()!!, 1e-9)
+    }
+
+    @Test
+    fun aStoppedPartyStartsAgainWithSound() = runTest {
+        player.start(PlayOrder.ByDateAdded(false))
+        player.stop()
+        assertTrue(engine.paused)
+        assertEquals(PartyPlayer.State.STOPPED, player.state)
+        player.start(PlayOrder.ByDateAdded(false))
+        assertFalse(engine.paused)
+        assertEquals(PartyPlayer.State.PLAYING, player.state)
     }
 
     @Test
@@ -231,6 +313,37 @@ class PartyPlayerTest {
         player.pump()
         assertEquals(1, engine.cleared)
         assertEquals(7L, engine.loads.last().token)
+    }
+
+    @Test
+    fun everySongFailingSaysHowManyAndWhy() = runTest {
+        access.analyses.clear()  // nothing analysed and nothing decodes
+        player.start(PlayOrder.ByDateAdded(false))
+        assertEquals(PartyPlayer.State.STOPPED, player.state)
+        assertEquals("Couldn't play 10 songs in a row. Last: S10 (.mp3): couldn't read or decode the file.", player.problem)
+    }
+
+    @Test
+    fun unopenableSongsSayWhy() = runTest {
+        access.unopenable += lib.map { it.id }
+        player.start(PlayOrder.ByDateAdded(false))
+        assertEquals("Couldn't play 10 songs in a row. Last: S10 (.mp3): couldn't open the file.", player.problem)
+    }
+
+    @Test
+    fun noSongsToPlaySaysSo() = runTest {
+        val empty = PartyPlayer(engine, access, PartyQueue({ emptyList() }, { emptyMap() }, Random(1)), settings,
+            computeGainDb = { lufs, target -> target - lufs }, gainFor = { it.level / 100f })
+        empty.start(PlayOrder.ShuffleLibrary)
+        assertEquals("No songs to play.", empty.problem)
+    }
+
+    @Test
+    fun aSongThatPlaysClearsTheProblem() = runTest {
+        access.unopenable += 1L
+        player.start(PlayOrder.ByDateAdded(false))
+        assertEquals(2L, engine.loads.single().token)
+        assertEquals(null, player.problem)
     }
 
     @Test

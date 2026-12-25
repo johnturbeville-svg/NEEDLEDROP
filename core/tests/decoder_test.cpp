@@ -2,6 +2,10 @@
 
 #include <cstdio>
 #include <fcntl.h>
+#include <fstream>
+#include <grp.h>
+#include <sys/stat.h>
+#include <sys/wait.h>
 #include <string>
 #include <unistd.h>
 #include <vector>
@@ -53,6 +57,41 @@ TEST(DecoderTest, FdVariantDecodes) {
   ::close(fd);  // decoder dup()s the fd
   ASSERT_NE(d, nullptr);
   EXPECT_GT(readAll(*d).size(), 80000u * 2);
+}
+
+// Android hands the app an fd for a file the app may not open by path (a folder-picker document): every
+// decoder must read through that fd, never re-open the file. Here the file is locked after opening and, as
+// root ignores permissions, the decode runs in a child that has dropped to an unprivileged user.
+bool decodesThroughFdOnly(const char* name, const char* ext) {
+  const std::string path = tempPath(ext);
+  {
+    std::ifstream in(fixture(name), std::ios::binary);
+    std::ofstream out(path, std::ios::binary);
+    out << in.rdbuf();
+  }
+  const int fd = ::open(path.c_str(), O_RDONLY);
+  if (fd < 0) return false;
+  ::chmod(path.c_str(), 0);
+  const pid_t pid = ::fork();
+  if (pid == 0) {
+    if (::geteuid() == 0 && (::setgroups(0, nullptr) != 0 || ::setresgid(65534, 65534, 65534) != 0 ||
+                             ::setresuid(65534, 65534, 65534) != 0)) ::_exit(2);
+    auto d = nd::openDecoderFd(fd, ext + 1);
+    ::_exit(d && readAll(*d).size() > 80000u * 2 ? 0 : 1);
+  }
+  int status = -1;
+  ::waitpid(pid, &status, 0);
+  ::close(fd);
+  ::chmod(path.c_str(), 0600);
+  std::remove(path.c_str());
+  return WIFEXITED(status) && WEXITSTATUS(status) == 0;
+}
+
+TEST(DecoderTest, DecodesAnFdItMayNotReopen) {
+  EXPECT_TRUE(decodesThroughFdOnly("sine440.mp3", ".mp3"));
+  EXPECT_TRUE(decodesThroughFdOnly("sine440.flac", ".flac"));
+  EXPECT_TRUE(decodesThroughFdOnly("sine440.ogg", ".ogg"));
+  EXPECT_TRUE(decodesThroughFdOnly("sine440.wav", ".wav"));
 }
 
 TEST(DecoderTest, MonoIsDuplicatedToStereo) {
@@ -129,4 +168,80 @@ TEST(DecoderTest, SeekLandsOnExactFrame) {
     ASSERT_EQ(d->read(got.data(), 256), 256) << name;
     for (int i = 0; i < 256 * 2; ++i) ASSERT_NEAR(got[i], all[kAt * 2 + i], 1e-3) << name << " sample " << i;
   }
+}
+
+// ---- Platform (MediaCodec) routing ----
+namespace {
+class FakeDecoder final : public nd::Decoder {
+ public:
+  int sampleRate() const override { return 48000; }
+  int64_t totalFrames() const override { return 10; }
+  int64_t read(float*, int64_t) override { return 0; }
+  bool seekToFrame(int64_t) override { return true; }
+};
+
+struct FakePlatform {
+  int calls = 0;
+  nd::Decoder* last = nullptr;
+  nd::PlatformOpener opener() {
+    return [this](int fd) -> std::unique_ptr<nd::Decoder> {
+      ++calls;
+      EXPECT_GE(fd, 0);
+      auto d = std::make_unique<FakeDecoder>();
+      last = d.get();
+      return d;
+    };
+  }
+};
+
+int openFixture(const char* name) { return ::open(fixture(name).c_str(), O_RDONLY); }
+}  // namespace
+
+TEST(PlatformDecoder, PlatformOpenerHandlesM4aAacOpusAnyCase) {
+  for (const char* ext : {"m4a", ".M4A", "aac", "Opus"}) {
+    FakePlatform p;
+    const int fd = openFixture("sine440.wav");
+    auto d = nd::openDecoderFd(fd, ext, p.opener());
+    ::close(fd);
+    EXPECT_EQ(p.calls, 1) << ext;
+    EXPECT_EQ(d.get(), p.last) << ext;
+  }
+}
+
+TEST(PlatformDecoder, OggTheBuiltInCannotOpenFallsBackToPlatform) {
+  FakePlatform p;
+  const int fd = openFixture("sine440.wav");
+  auto d = nd::openDecoderFd(fd, "ogg", p.opener());
+  ::close(fd);
+  EXPECT_EQ(p.calls, 1);
+  ASSERT_NE(d, nullptr);
+  EXPECT_EQ(d.get(), p.last);
+}
+
+TEST(PlatformDecoder, VorbisOggStaysBuiltIn) {
+  FakePlatform p;
+  const int fd = openFixture("sine440.ogg");
+  auto d = nd::openDecoderFd(fd, "ogg", p.opener());
+  ::close(fd);
+  EXPECT_EQ(p.calls, 0);
+  ASSERT_NE(d, nullptr);
+  EXPECT_EQ(d->sampleRate(), 44100);
+  const auto all = readAll(*d);
+  EXPECT_NEAR(static_cast<double>(all.size() / 2), 88200.0, 1152.0 * 2);
+}
+
+TEST(PlatformDecoder, Mp3StaysBuiltIn) {
+  FakePlatform p;
+  const int fd = openFixture("sine440.mp3");
+  auto d = nd::openDecoderFd(fd, "mp3", p.opener());
+  ::close(fd);
+  EXPECT_EQ(p.calls, 0);
+  EXPECT_NE(d, nullptr);
+}
+
+TEST(PlatformDecoder, NullPlatformMeansNoDecoderForM4a) {
+  const int fd = openFixture("sine440.wav");
+  auto d = nd::openDecoderFd(fd, "m4a", nd::PlatformOpener{});
+  ::close(fd);
+  EXPECT_EQ(d, nullptr);
 }

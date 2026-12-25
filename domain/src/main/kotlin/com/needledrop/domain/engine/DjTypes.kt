@@ -51,6 +51,8 @@ interface DjApi {
     /** 0 (off), 4, 8 or 16 beats. */
     fun djSetLoop(deck: Int, beats: Int)
     fun djSync(deck: Int)
+    /** The DJ fixed the song's beat grid; the deck keeps playing. [steadiness] is what the party plans with after DJ Mode. */
+    fun djSetGrid(deck: Int, bpm: Double, firstBeatSec: Double, downbeatPhase: Int, steadiness: Double)
     fun djStatus(): DjStatus
     fun startRecording()
     fun stopRecording()

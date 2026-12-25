@@ -10,6 +10,7 @@ import com.needledrop.domain.engine.EngineEvent
 import com.needledrop.engine.NativeEngine
 import com.needledrop.library.AnalysisEntity
 import com.needledrop.library.MusicAnalysisEntity
+import com.needledrop.library.TrackOverrideEntity
 
 /** What the player needs from the library. */
 interface TrackAccess {
@@ -24,33 +25,42 @@ interface TrackAccess {
     suspend fun unreachableTracksWith(track: Track): Set<Long>
     /** DJ deck waveform: peak per 10 ms of the whole song, or null if it can't be read. */
     suspend fun zoomWaveform(track: Track): FloatArray?
+    /** The DJ's fixes ([musicFor] already includes the grid and key ones). */
+    suspend fun overrideFor(trackId: Long): TrackOverrideEntity?
+    suspend fun saveOverride(o: TrackOverrideEntity)
+    suspend fun clearOverride(trackId: Long)
 }
 
 interface SettingsStore {
     var partyBoost: Boolean
     var volume: VolumeSettings
     var beatmix: Boolean
+    /** Automatic play skips songs shorter than this many seconds (0 = off). */
+    var minSongSec: Int
 }
 
 internal fun SettingsStore.targetLufs() = if (partyBoost) PartyPlayer.PARTY_BOOST_LUFS else PartyPlayer.BALANCED_LUFS
 
 /** A song ready for the engine. music is the full-pass result only when it found a tempo. */
 internal class Prepared(val fd: Int, val ext: String, val gainDb: Double, val edges: Edges,
-                        val analysis: AnalysisEntity, val music: MusicAnalysisEntity?)
+                        val analysis: AnalysisEntity, val music: MusicAnalysisEntity?, val cueOverride: Double? = null)
 
 /** Analyzes just in time and opens the file; null if it can't be played (a whole gone source is discarded). */
-internal suspend fun TrackAccess.prepare(t: Track, queue: PartyQueue, gainDb: (lufs: Double) -> Double): Prepared? {
-    val a = analysisFor(t.id) ?: analyzeNow(t.id) ?: return null
-    val ext = extOf(t.id) ?: return null
+internal suspend fun TrackAccess.prepare(t: Track, queue: PartyQueue, why: (String) -> Unit = {},
+                                        gainDb: (lufs: Double) -> Double): Prepared? {
+    val a = analysisFor(t.id) ?: analyzeNow(t.id) ?: return null.also { why("couldn't read or decode the file") }
+    val ext = extOf(t.id) ?: return null.also { why("unknown file type") }
     val fd = openFd(t) ?: run {
+        why("couldn't open the file")
         queue.discardAll(unreachableTracksWith(t))
         return null
     }
     val m = musicFor(t.id)?.takeIf { !it.failed && it.bpm > 0 }
-    val edges = Edges(a.durationSec, a.leadingSilenceSec, a.endOfAudioSec, a.fadeStartSec, a.coldEnding,
+    val cue = overrideFor(t.id)?.cueSec?.coerceIn(0.0, a.durationSec)  // a set cue is where the song starts
+    val edges = Edges(a.durationSec, cue ?: a.leadingSilenceSec, a.endOfAudioSec, a.fadeStartSec, a.coldEnding,
         bpm = m?.bpm ?: 0.0, firstBeatSec = (m?.firstBeatSec ?: 0.0).coerceAtLeast(0.0), steadiness = m?.steadiness ?: 0.0, hasGrid = m != null,
         downbeatPhase = m?.downbeatPhase?.takeIf { it in 0..3 } ?: -1)
-    return Prepared(fd, ext, gainDb(a.integratedLufs), edges, a, m)
+    return Prepared(fd, ext, gainDb(a.integratedLufs), edges, a, m, cue)
 }
 
 /**
@@ -74,13 +84,30 @@ class PartyPlayer(
     private var preloaded: Track? = null
     private val preloadedId get() = preloaded?.id
     private var queueDirty = false
+    private var currentEndSec: Double? = null  // current song's end of audio, when this player loaded it
+    private var preloadedEndSec: Double? = null
+    private var engineStopped = false  // stop() paused the engine: the next song must resume it
+    private var preloadAfterLastCall = false
+
+    /** Last call: no next song is loaded and the party stops when the current one ends. */
+    var lastCall = false
+        set(on) {
+            if (on && !field) { engine.clearNext(); preloaded = null }
+            if (!on && field) preloadAfterLastCall = true  // NeedNext came (and was ignored) when the song started
+            field = on
+        }
 
     init {
         queue.addListener { queueDirty = true }
         engine.setBeatmixAllowed(settings.beatmix)
     }
 
-    private suspend fun prepare(t: Track) = access.prepare(t, queue) { computeGainDb(it, settings.targetLufs()) }
+    private suspend fun prepare(t: Track, why: (String) -> Unit = {}) =
+        access.prepare(t, queue, why) { computeGainDb(it, settings.targetLufs()) }
+
+    /** Why the last start or skip played nothing (shown on screen; the app is otherwise silent about it), else null. */
+    var problem: String? = null
+        private set
 
     suspend fun start(order: PlayOrder) {
         queue.start(order)
@@ -91,28 +118,43 @@ class PartyPlayer(
 
     /** Plays queue.current right away (fading out whatever is playing), skipping unplayable songs. */
     private suspend fun playCurrent() {
+        var failed = 0
+        var last = ""
         repeat(MAX_ATTEMPTS) {
-            val t = queue.current ?: run { state = State.STOPPED; return }
-            val p = prepare(t)
+            val t = queue.current ?: run {
+                state = State.STOPPED
+                problem = if (failed == 0) "No songs to play." else "Couldn't play $failed songs in a row. Last: $last."
+                return
+            }
+            var reason = ""
+            val p = prepare(t) { reason = it }
             if (p != null) {
+                problem = null
                 engine.playNow(p.fd, p.ext, p.gainDb, p.edges, t.id)
                 engine.setMasterGain(gainFor(settings.volume))
-                if (state == State.PAUSED) engine.resume()
+                if (state == State.PAUSED || engineStopped) engine.resume()
+                engineStopped = false
+                currentEndSec = p.edges.endOfAudioSec
                 state = State.PLAYING
                 return
             }
+            failed++
+            last = "${t.title} (.${access.extOf(t.id) ?: "?"}): $reason"
             queue.advance()
         }
         state = State.STOPPED
+        problem = "Couldn't play $failed songs in a row. Last: $last."
     }
 
     private suspend fun preloadNext() {
+        if (lastCall) return
         repeat(MAX_ATTEMPTS) {
             val t = queue.peekNext() ?: return
             val p = prepare(t)
             if (p != null) {
                 engine.setNext(p.fd, p.ext, p.gainDb, p.edges, t.id)
                 preloaded = t
+                preloadedEndSec = p.edges.endOfAudioSec
                 return
             }
             queue.discard(t.id)
@@ -124,6 +166,7 @@ class PartyPlayer(
             when (ev) {
                 is EngineEvent.TrackStarted -> preloaded?.takeIf { it.id == ev.token }?.let { started ->
                     preloaded = null
+                    currentEndSec = preloadedEndSec
                     // the queue may have changed since this song was loaded: follow what is actually playing
                     if (queue.peekNext()?.id != started.id) queue.playNext(started)
                     queue.advance()
@@ -136,11 +179,17 @@ class PartyPlayer(
                 // Stale if a preloaded song was handed to the engine after the old one ended: the engine starts it
                 // itself. Otherwise nothing was ready in time (slow analysis, unplugged stick): start the next one now.
                 is EngineEvent.QueueEmpty -> if (preloaded == null && state != State.STOPPED) {
-                    queue.advance()
-                    playCurrent()
+                    if (lastCall) stop() else {
+                        queue.advance()
+                        playCurrent()
+                    }
                 }
                 is EngineEvent.DeckDone, is EngineEvent.DjEntered, is EngineEvent.DjExited -> Unit  // DjSession's
             }
+        }
+        if (preloadAfterLastCall) {
+            preloadAfterLastCall = false
+            if (!lastCall && state != State.STOPPED && preloaded == null) preloadNext()
         }
         if (queueDirty) {
             queueDirty = false
@@ -169,6 +218,7 @@ class PartyPlayer(
     suspend fun resumeAfterDj(liveToken: Long) {
         preloaded = null
         queueDirty = false
+        currentEndSec = null  // DJ Mode loaded it: remainingSec falls back to the song's length
         if (liveToken < 0) {
             queue.advance()
             playCurrent()
@@ -176,6 +226,23 @@ class PartyPlayer(
         }
         if (state == State.STOPPED) state = State.PLAYING
         preloadNext()
+    }
+
+    /** Seconds left in the current song (end of audio, else its length), or null when nothing is playing. */
+    fun remainingSec(): Double? {
+        if (state == State.STOPPED) return null
+        val end = currentEndSec ?: queue.current?.durationMs?.takeIf { it > 0 }?.let { it / 1000.0 } ?: return null
+        return end - engine.positionSec()
+    }
+
+    /** The party is over: silence, nothing queued in the engine. start() plays again. */
+    fun stop() {
+        if (state == State.STOPPED && engineStopped) return
+        engine.clearNext()
+        engine.pause()
+        preloaded = null
+        engineStopped = true
+        state = State.STOPPED
     }
 
     fun pause() {

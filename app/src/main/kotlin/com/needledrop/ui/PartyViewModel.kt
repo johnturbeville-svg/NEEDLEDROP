@@ -5,6 +5,7 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.needledrop.AppGraph
 import com.needledrop.domain.Track
+import com.needledrop.library.ArtLoader
 import com.needledrop.library.AnalysisWorker
 import com.needledrop.library.AndroidDocumentTree
 import com.needledrop.library.PlaylistSummary
@@ -20,13 +21,22 @@ class PartyViewModel(app: Application) : AndroidViewModel(app) {
     val party = graph.party
     val state = party.state
     val dj = party.djState
+    val art = ArtLoader(app, graph.library)
     val tracks: StateFlow<List<Track>> = graph.library.tracks().stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
     val progress: StateFlow<Pair<Int, Int>> = graph.library.analysisProgress().stateIn(viewModelScope, SharingStarted.Eagerly, 0 to 0)
+    val unreadable: StateFlow<Int> = graph.library.analysisFailures().stateIn(viewModelScope, SharingStarted.Eagerly, 0)
     val fullProgress: StateFlow<Pair<Int, Int>> = graph.library.fullAnalysisProgress().stateIn(viewModelScope, SharingStarted.Eagerly, 0 to 0)
     val playlists = MutableStateFlow<List<PlaylistSummary>>(emptyList())
     val sources = MutableStateFlow<List<SourceEntity>>(emptyList())
     val scanning = MutableStateFlow(false)
     val onboarded = MutableStateFlow(graph.settings.onboarded)
+    private val _daylight = MutableStateFlow(graph.settings.daylight)
+    val daylight: StateFlow<Boolean> = _daylight
+
+    fun toggleDaylight() {
+        _daylight.value = !_daylight.value
+        graph.settings.daylight = _daylight.value
+    }
 
     init { refreshLists() }
 

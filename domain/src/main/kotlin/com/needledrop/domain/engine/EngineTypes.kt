@@ -110,6 +110,11 @@ interface EngineApi {
     fun pause()
     fun resume()
     fun setMasterGain(linear: Float)
+    /** Five band gains in dB (60 / 230 / 910 / 3600 / 14000 Hz) and mono, for the speaker only (recordings stay clean). */
+    fun setSpeakerEq(gainsDb: FloatArray, mono: Boolean)
+    /** Fades the whole output and the recording to silence over [seconds], then holds at 0. */
+    fun lastCallFade(seconds: Double)
+    fun cancelLastCallFade()
     /** Applies to transitions planned from now on. */
     fun setBeatmixAllowed(on: Boolean)
     /** 0 cold, 1 fade, 2 beatmix; -1 when no next song is loaded. */

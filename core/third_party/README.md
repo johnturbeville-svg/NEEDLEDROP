@@ -20,3 +20,15 @@ All GPLv3-compatible. Copied unmodified except where noted.
 - Source: https://github.com/breakfastquay/rubberband, tag `v4.0.0`, commit 1d95888bec3ae0a17c0c4af791810d5a63f6bc35
 - License: GPLv2 or later (COPYING)
 - Vendored: single/ (single-file build: built-in FFT + BQ resampler), src/, rubberband/ headers.
+
+## Apple ALAC (Apple Lossless Audio Codec)
+- Source: https://github.com/macosforge/alac, commit c38887c5c5e64a4b31108733bd79ca9b2496d987, `codec/` sources and headers
+- License: Apache-2.0 (LICENSE; every source file carries the Apache header). The repo's stray `codec/APPLE_LICENSE.txt`
+  (APSL) applies to none of the vendored files and is not included.
+- The decoder is built into the app (fallback for phones whose MediaCodec has no ALAC decoder); the encoder sources
+  (ALACEncoder.cpp, *_enc.c) are compiled into the core tests only, for the round-trip test.
+- **Patched** (`ALACDecoder.cpp`, lines marked "Needledrop patch"): the upstream decoder trusts sizes read from the
+  bitstream, so a malformed file could write past its buffers. Added checks refuse a packet whose partial-frame
+  sample count exceeds the frame length, whose mono elements outnumber the channels, or whose uncompressed samples or
+  shift buffer would run past the packet. Tests: `Alac.*Refused` in `core/tests/alac_test.cpp` (run them in the
+  sanitizer build).

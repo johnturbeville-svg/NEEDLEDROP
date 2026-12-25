@@ -12,6 +12,9 @@ internal fun track(
     bpm: Double? = null,
     keyTonic: Int? = null,
     keyMinor: Boolean = false,
-) = Track(id, "content://t/$id", title, artist, album, year, genre, 200_000, dateAddedMs, available, bpm, keyTonic, keyMinor)
+    durationMs: Long = 200_000,
+    isRecording: Boolean = false,
+) = Track(id, "content://t/$id", title, artist, album, year, genre, durationMs, dateAddedMs, available, bpm, keyTonic, keyMinor,
+    isRecording = isRecording)
 
 internal fun library(n: Int) = (1..n.toLong()).map { track(it) }

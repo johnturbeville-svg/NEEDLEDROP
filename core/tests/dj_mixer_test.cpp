@@ -355,6 +355,42 @@ TEST(DjMixer, loopHoldsEightBeats) {
   EXPECT_EQ(e.djStatus().deck[1].loopBeats, 0);
 }
 
+TEST(DjMixer, setGridMovesBeatsWithoutReload) {
+  nd::Engine e(kRate, false);
+  enterWith(e, silence(40, kRate), plain(40));
+  playB(e, clickTrack(evenBeats(120, 0, 40), 40, kRate), gridded(40, 120));
+  while (e.djStatus().deck[1].positionSec < 10.1) renderSec(e, 0.01);
+  const int64_t token = e.djStatus().deck[1].token;
+  e.djSetLoop(1, 4);  // nearest beat 10.0, 4 beats at 120 = 2 s
+  double hi = 0;
+  for (int i = 0; i < 40; ++i) { renderSec(e, 0.1); hi = std::max(hi, e.djStatus().deck[1].positionSec); }
+  EXPECT_LT(hi, 12.0);
+  EXPECT_GT(hi, 11.5);
+  e.djSetLoop(1, 0);
+  nd::BeatGrid g;
+  g.bpm = 60;
+  g.firstBeatSec = 0;
+  g.steadiness = 1;
+  g.downbeatPhase = 0;
+  e.djSetGrid(1, g);
+  const double before = e.djStatus().deck[1].positionSec;
+  renderSec(e, 0.1);
+  EXPECT_NEAR(e.djStatus().deck[1].positionSec - before, 0.1, 0.03);  // no reload: the song carries on
+  EXPECT_EQ(e.djStatus().deck[1].token, token);
+  const double at = e.djStatus().deck[1].positionSec;
+  e.djSetLoop(1, 4);  // 4 beats at 60 = 4 s from the nearest whole second
+  double lo = 1e9;
+  hi = 0;
+  for (int i = 0; i < 100; ++i) {
+    renderSec(e, 0.1);
+    lo = std::min(lo, e.djStatus().deck[1].positionSec);
+    hi = std::max(hi, e.djStatus().deck[1].positionSec);
+  }
+  const double start = std::round(at);
+  EXPECT_NEAR(lo, start, 0.15);
+  EXPECT_NEAR(hi, start + 4.0, 0.15);
+}
+
 TEST(DjMixer, syncMatchesTempoAndPhase) {
   nd::Engine e(kRate, false);
   enterWith(e, onlyChannel(clickTrack(evenBeats(124, 0, 60), 60, kRate), 0), gridded(60, 124));

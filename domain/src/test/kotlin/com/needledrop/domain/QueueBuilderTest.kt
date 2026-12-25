@@ -11,6 +11,28 @@ class QueueBuilderTest {
         QueueBuilder.build(order, lib, pl, Random(seed))
 
     @Test
+    fun automaticOrdersSkipShortSongsAndRecordings() {
+        val lib = library(30) + track(100, artist = "Artist 1", album = "Album 0", year = 1971, durationMs = 20_000) +
+            track(101, artist = "Artist 1", album = "Album 0", year = 1971, isRecording = true)
+        val orders = listOf(PlayOrder.ShuffleLibrary, PlayOrder.ShuffleNewest(50), PlayOrder.ByDateAdded(newestFirst = true),
+            PlayOrder.ByReleaseYear(newestFirst = false), PlayOrder.ShuffleArtist("Artist 1"),
+            PlayOrder.ShuffleAlbum("Artist 1", "Album 0"), PlayOrder.ShuffleYear(1971))
+        for (o in orders) {
+            val ids = QueueBuilder.build(o, lib, emptyMap(), Random(1), minSongMs = 45_000).map { it.id }
+            assertTrue(100L !in ids && 101L !in ids, "$o")
+            assertTrue(ids.isNotEmpty(), "$o")
+        }
+    }
+
+    @Test
+    fun playlistKeepsShortSongs() {
+        val lib = library(5) + track(100, durationMs = 20_000)
+        val ids = QueueBuilder.build(PlayOrder.ShufflePlaylist(7), lib, mapOf(7L to listOf(1L, 100L)), Random(1), minSongMs = 45_000)
+            .map { it.id }
+        assertEquals(setOf(1L, 100L), ids.toSet())
+    }
+
+    @Test
     fun shuffleNewestTakesMostRecentN() {
         for (n in listOf(10, 20, 50, 100)) {
             val ids = build(PlayOrder.ShuffleNewest(n)).map { it.id }.toSet()

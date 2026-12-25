@@ -26,6 +26,14 @@ object MusicNotation {
         return (major * 7 + 7) % 12 + 1
     }
 
+    /** "8A" -> (9 = A, minor); "8B" -> (0 = C, major); null if not a Camelot code. */
+    fun fromCamelot(code: String): Pair<Int, Boolean>? {
+        val n = code.dropLast(1).toIntOrNull()?.takeIf { it in 1..12 } ?: return null
+        val minor = when (code.lastOrNull()) { 'A' -> true; 'B' -> false; else -> return null }
+        val tonic = (0..11).firstOrNull { camelotNumber(it, minor) == n } ?: return null
+        return tonic to minor
+    }
+
     /** Same number (A/B switch) or one step either way on the same letter. */
     fun keysCompatible(aTonic: Int, aMinor: Boolean, bTonic: Int, bMinor: Boolean): Boolean {
         val a = camelotNumber(aTonic, aMinor)

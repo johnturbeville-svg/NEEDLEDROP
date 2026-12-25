@@ -11,6 +11,6 @@ FetchContent_Declare(oboe
   GIT_SHALLOW TRUE)
 FetchContent_MakeAvailable(oboe)
 
-add_library(needledrop SHARED jni_bridge.cpp oboe_output.cpp)
+add_library(needledrop SHARED jni_bridge.cpp media_decoder.cpp oboe_output.cpp)
 target_compile_options(needledrop PRIVATE -Wall -Wextra -Werror)
-target_link_libraries(needledrop PRIVATE nd_core oboe log android)
+target_link_libraries(needledrop PRIVATE nd_core oboe log android mediandk)

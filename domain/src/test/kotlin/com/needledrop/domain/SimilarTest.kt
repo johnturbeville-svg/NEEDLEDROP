@@ -10,6 +10,14 @@ class SimilarTest {
     private val last = track(1, artist = "Chicago", genre = "Rock", year = 1976)
 
     @Test
+    fun keepGoingSkipsShortSongsAndRecordings() {
+        val lib = listOf(last, track(2, artist = "X", genre = "Rock", year = 1976, durationMs = 20_000),
+            track(3, artist = "Y", genre = "Rock", year = 1976, isRecording = true),
+            track(4, artist = "Z", genre = "Pop", year = 2020))
+        repeat(20) { assertEquals(4L, Similar.pick(last, lib, setOf(1L), Random(it), minSongMs = 45_000)?.id) }
+    }
+
+    @Test
     fun prefersSameGenreAndCloseYear() {
         val lib = listOf(last,
             track(2, artist = "X", genre = "Rock", year = 1978),

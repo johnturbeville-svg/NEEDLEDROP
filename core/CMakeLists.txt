@@ -32,6 +32,11 @@ target_include_directories(nd_third_party
   PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/third_party/qm-dsp
   PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/third_party/qm-dsp/ext/kissfft)
 target_compile_definitions(nd_third_party PRIVATE kiss_fft_scalar=double)
+# Apple ALAC decoder (Apache-2.0); the encoder is only built into the tests
+set(ND_ALAC ${CMAKE_CURRENT_SOURCE_DIR}/third_party/alac)
+target_sources(nd_third_party PRIVATE ${ND_ALAC}/ALACDecoder.cpp ${ND_ALAC}/ALACBitUtilities.c ${ND_ALAC}/ag_dec.c
+  ${ND_ALAC}/dp_dec.c ${ND_ALAC}/matrix_dec.c ${ND_ALAC}/EndianPortable.c)
+target_include_directories(nd_third_party SYSTEM PUBLIC ${ND_ALAC})
 # Rubber Band (key-locked time-stretch), single-file build
 target_sources(nd_third_party PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/third_party/rubberband/single/RubberBandSingle.cpp)
 target_include_directories(nd_third_party PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/third_party/rubberband)
@@ -66,6 +71,9 @@ if(ND_BUILD_TESTS)
   target_include_directories(nd_core_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)  # white-box tests of Voice
   target_include_directories(nd_core_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/tests ${CMAKE_CURRENT_SOURCE_DIR}/src)
   target_link_libraries(nd_core_tests PRIVATE nd_core GTest::gtest_main)
+  set(ND_ALAC_ENC ${ND_ALAC}/ALACEncoder.cpp ${ND_ALAC}/ag_enc.c ${ND_ALAC}/dp_enc.c ${ND_ALAC}/matrix_enc.c)
+  target_sources(nd_core_tests PRIVATE ${ND_ALAC_ENC})
+  set_source_files_properties(${ND_ALAC_ENC} PROPERTIES COMPILE_OPTIONS -w)
   target_compile_definitions(nd_core_tests PRIVATE ND_FIXTURES_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures")
   if(NOT ND_SANITIZE AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
     # realtime_alloc_test counts the audio path's heap allocations through the linker's malloc wrapping

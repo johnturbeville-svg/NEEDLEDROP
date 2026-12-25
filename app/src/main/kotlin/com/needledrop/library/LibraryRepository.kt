@@ -1,6 +1,7 @@
 package com.needledrop.library
 
 import androidx.room.withTransaction
+import com.needledrop.domain.AutoPick
 import com.needledrop.domain.M3u
 import com.needledrop.domain.Track
 import com.needledrop.domain.TrackDefaults
@@ -54,6 +55,7 @@ class LibraryRepository(
             dao.deleteSource(s.id)
             dao.deleteOrphanAnalysis()
             dao.deleteOrphanMusic()
+            dao.deleteOrphanOverrides()
         }
     }
 
@@ -151,13 +153,21 @@ class LibraryRepository(
     fun tracks(): Flow<List<Track>> = dao.trackRows().map { rows ->
         rows.map {
             Track(it.id, it.uri, it.title, it.artist, it.album, it.year, it.genre, it.durationMs, it.dateAddedMs,
-                available = it.present && it.mounted, bpm = it.bpm, keyTonic = it.keyTonic, keyMinor = it.keyMinor == true)
+                available = it.present && it.mounted, bpm = it.bpm, keyTonic = it.keyTonic, keyMinor = it.keyMinor == true,
+                isRecording = AutoPick.isRecording(it.relPath))
         }
     }
 
     suspend fun tracksSnapshot(): List<Track> = tracks().first()
 
     suspend fun extOf(trackId: Long): String? = dao.track(trackId)?.ext
+
+    /** (source treeUri, relPath) of a track, for finding art in its folder. */
+    suspend fun artLocation(trackId: Long): Pair<String, String>? {
+        val t = dao.track(trackId) ?: return null
+        val src = dao.sources().firstOrNull { it.id == t.sourceId } ?: return null
+        return src.treeUri to t.relPath
+    }
 
     suspend fun analysisFor(trackId: Long): AnalysisEntity? = dao.analysis(trackId)?.takeUnless { it.failed }
 
@@ -183,7 +193,12 @@ class LibraryRepository(
 
     suspend fun pendingAnalysis(limit: Int): List<Long> = dao.pendingAnalysis(limit)
 
-    suspend fun musicFor(trackId: Long): MusicAnalysisEntity? = dao.music(trackId)
+    /** Full-pass result with the DJ's fixes laid over it. */
+    suspend fun musicFor(trackId: Long): MusicAnalysisEntity? = Overrides.merge(trackId, dao.music(trackId), dao.override(trackId))
+
+    suspend fun overrideFor(trackId: Long): TrackOverrideEntity? = dao.override(trackId)
+    suspend fun saveOverride(o: TrackOverrideEntity) = dao.upsertOverride(o)
+    suspend fun clearOverride(trackId: Long) = dao.deleteOverride(trackId)
 
     /** Second pass (beats, key, chords, waveform). Null if unreadable right now or undecodable. */
     suspend fun analyzeFullNow(trackId: Long): MusicAnalysisEntity? {
@@ -202,6 +217,8 @@ class LibraryRepository(
 
     fun fullAnalysisProgress(): Flow<Pair<Int, Int>> = combine(dao.fullAnalyzedCount(), dao.trackCount()) { a, t -> a to t }
 
+    /** Songs the fast pass opened but could not decode. */
+    fun analysisFailures(): Flow<Int> = dao.failedCount()
     fun analysisProgress(): Flow<Pair<Int, Int>> = combine(dao.analyzedCount(), dao.trackCount()) { a, t -> a to t }
 
     suspend fun playlistSummaries(): List<PlaylistSummary> = dao.playlists().map { PlaylistSummary(it.id, it.name, it.readOnly) }
@@ -222,6 +239,6 @@ class LibraryRepository(
     }
 
     companion object {
-        val SUPPORTED = setOf("mp3", "flac", "ogg", "wav")
+        val SUPPORTED = setOf("mp3", "flac", "ogg", "wav", "m4a", "aac", "opus")
     }
 }

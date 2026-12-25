@@ -21,6 +21,14 @@ class MusicNotationTest {
     }
 
     @Test
+    fun fromCamelotRoundTrips() {
+        for (t in 0..11) for (m in listOf(true, false)) assertEquals(t to m, MusicNotation.fromCamelot(MusicNotation.camelot(t, m)))
+        assertEquals(9 to true, MusicNotation.fromCamelot("8A"))
+        assertEquals(0 to false, MusicNotation.fromCamelot("8B"))
+        for (bad in listOf("13A", "8C", "", "A", "0B")) assertEquals(null, MusicNotation.fromCamelot(bad), bad)
+    }
+
+    @Test
     fun keyLabel() {
         assertEquals("A minor / 8A", MusicNotation.keyLabel(9, true))
         assertEquals("F# major / 2B", MusicNotation.keyLabel(6, false))

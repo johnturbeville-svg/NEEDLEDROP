@@ -21,6 +21,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import com.needledrop.domain.AutoPick
 import com.needledrop.domain.VolumeSettings
 import com.needledrop.library.PlaylistSummary
 import com.needledrop.library.SourceEntity
@@ -48,6 +49,11 @@ fun SettingsScreen(
     onCalibrate: () -> Unit = {},
     beatmix: Boolean = true,
     onBeatmix: (Boolean) -> Unit = {},
+    minSongSec: Int = AutoPick.DEFAULT_MIN_SONG_SEC,
+    onMinSongSec: (Int) -> Unit = {},
+    eqName: String = "Flat",
+    onSpeakerEq: () -> Unit = {},
+    unreadable: Int = 0,
 ) {
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -69,12 +75,28 @@ fun SettingsScreen(
         }
         Text("Smart beatmixes steady-beat songs with close tempos and fades everything else.", style = MaterialTheme.typography.bodySmall)
         HorizontalDivider()
+        Text("Skip songs shorter than")
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            AutoPick.MIN_SONG_CHOICES.forEach { sec ->
+                FilterChip(minSongSec == sec, { onMinSongSec(sec) }, label = { Text(if (sec == 0) "Off" else "$sec s") })
+            }
+        }
+        Text("Automatic play leaves out skits, intros and your set recordings. Songs you pick still play.",
+            style = MaterialTheme.typography.bodySmall)
+        HorizontalDivider()
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
                 Text(speakerDelay)
                 Text("Keeps the beat display in time with what you hear. Calibrate once per speaker.", style = MaterialTheme.typography.bodySmall)
             }
             OutlinedButton(onClick = onCalibrate) { Text("Calibrate") }
+        }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text("Speaker EQ: $eqName")
+                Text("Named presets, remembered for each speaker. Rename or delete them here.", style = MaterialTheme.typography.bodySmall)
+            }
+            OutlinedButton(onClick = onSpeakerEq) { Text("Edit") }
         }
         HorizontalDivider()
         Text("Volume steps")
@@ -104,7 +126,7 @@ fun SettingsScreen(
             OutlinedButton(onClick = onRescan, enabled = !scanning) { Text(if (scanning) "Scanning…" else "Rescan") }
         }
         val (done, total) = progress
-        Text("Fast pass $done/$total · Beats & key ${fullProgress.first}/${fullProgress.second}")
+        Text("Fast pass $done/$total${if (unreadable > 0) " ($unreadable couldn't be read)" else ""} · Beats & key ${fullProgress.first}/${fullProgress.second}")
         if (total > 0) LinearProgressIndicator(progress = { done.toFloat() / total }, modifier = Modifier.fillMaxWidth())
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             OutlinedButton(onClick = { onAnalyze(false) }) { Text("Analyze now") }

@@ -2,6 +2,7 @@ package com.needledrop.playback
 
 import com.needledrop.domain.PartyQueue
 import com.needledrop.domain.PlayOrder
+import com.needledrop.domain.SongFix
 import com.needledrop.domain.Track
 import com.needledrop.domain.engine.DeckStatus
 import com.needledrop.domain.engine.DjApi
@@ -10,6 +11,7 @@ import com.needledrop.domain.engine.Edges
 import com.needledrop.domain.engine.EngineEvent
 import com.needledrop.library.AnalysisEntity
 import com.needledrop.library.MusicAnalysisEntity
+import com.needledrop.library.TrackOverrideEntity
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.advanceUntilIdle
@@ -32,14 +34,20 @@ class FakeDjEngine : DjApi {
     override fun djLoad(deck: Int, fd: Int, ext: String, gainDb: Double, edges: Edges, token: Long, startSec: Double) =
         true.also { loads += Load(deck, token, startSec, edges) }
     override fun djPlay(deck: Int, on: Boolean) {}
-    override fun djSetFader(deck: Int, level: Float) {}
+    val faders = mutableListOf<Pair<Int, Float>>()
+    override fun djSetFader(deck: Int, level: Float) { faders += deck to level }
     override fun djSetCrossfader(x: Float) {}
     override fun djSetEq(deck: Int, low: Float, mid: Float, high: Float) {}
     override fun djSetPitch(deck: Int, ratio: Double) {}
     override fun djBend(deck: Int, dir: Int) {}
     override fun djSetKeyLock(deck: Int, on: Boolean) {}
-    override fun djSetLoop(deck: Int, beats: Int) {}
+    val loops = mutableListOf<Pair<Int, Int>>()
+    override fun djSetLoop(deck: Int, beats: Int) { loops += deck to beats }
     override fun djSync(deck: Int) {}
+    val grids = mutableMapOf<Int, Pair<SongFix.Grid, Double>>()  // deck -> grid, steadiness
+    override fun djSetGrid(deck: Int, bpm: Double, firstBeatSec: Double, downbeatPhase: Int, steadiness: Double) {
+        grids[deck] = SongFix.Grid(bpm, firstBeatSec, downbeatPhase) to steadiness
+    }
     override fun djStatus() = status
     override fun startRecording() {}
     override fun stopRecording() {}
@@ -66,6 +74,169 @@ class DjSessionTest {
         dj.enter()
         engine.status = DjStatus(DjStatus.DJ, listOf(deck(1, 10.0, playing = true, live = true, gain = 1.0), deck(-1)))
         dj.pump(listOf(EngineEvent.DjEntered(1)))
+    }
+
+    /** Song 2 on deck B with an analysed grid (100 BPM, first beat 0.2, downbeat phase 1, steadiness 0.8). */
+    private suspend fun gridOnB() {
+        access.music[2] = MusicAnalysisEntity(2, failed = false, bpm = 100.0, firstBeatSec = 0.2, steadiness = 0.8, downbeatPhase = 1)
+        entered()
+        engine.status = DjStatus(DjStatus.DJ, listOf(deck(1, 10.0, playing = true, live = true, gain = 1.0), deck(2, 10.55, playing = true)))
+        dj.pump(emptyList())
+    }
+
+    @Test
+    fun fixDoubleWritesOverrideAndUpdatesDeck() = runTest {
+        gridOnB()
+        dj.fixDouble(1)
+        val o = access.overrides[2]!!
+        assertTrue(o.gridFixed)
+        assertEquals(200.0, o.bpm!!, 1e-9)
+        assertEquals(SongFix.Grid(200.0, 0.2, 2) to 1.0, engine.grids[1])
+        assertEquals(200.0, dj.state.value.decks[1].music!!.bpm, 1e-9)
+    }
+
+    @Test
+    fun fixThisIsTheOneUsesHeardPosition() = runTest {
+        gridOnB()  // the session last saw deck B at 10.55 s; the tap captured a fresher position
+        dj.fixThisIsTheOne(1, token = 2, heardSec = 10.5)
+        val (g, steadiness) = engine.grids[1]!!
+        assertEquals(100.0, g.bpm, 1e-9)
+        assertEquals(0.3, g.firstBeatSec, 1e-9)  // 10.5 - 17 beats of 0.6 s
+        assertEquals(1, g.downbeatPhase)  // beat 17 from the first is the one
+        assertEquals(1.0, steadiness, 0.0)
+        assertTrue(access.overrides[2]!!.gridFixed)
+    }
+
+    @Test
+    fun fixCueHereSnapsToBeat() = runTest {
+        gridOnB()  // beats every 0.6 s from 0.2 -> 10.4 is a beat
+        dj.fixCueHere(1, token = 2, heardSec = 10.47)  // nearest beat 10.4
+        assertEquals(10.4, access.overrides[2]!!.cueSec!!, 1e-9)
+        assertEquals(10.4, dj.state.value.decks[1].cueSec, 1e-9)
+        assertTrue(engine.grids.isEmpty())
+    }
+
+    @Test
+    fun fixKeyDoesNotTouchGrid() = runTest {
+        gridOnB()
+        dj.fixKey(1, 4, false)
+        val o = access.overrides[2]!!
+        assertEquals(4, o.keyTonic)
+        assertEquals(false, o.keyMinor)
+        assertFalse(o.gridFixed)
+        assertTrue(engine.grids.isEmpty())
+        assertEquals(4, dj.state.value.decks[1].music!!.keyTonic)
+    }
+
+    @Test
+    fun fixResetClearsOverride() = runTest {
+        gridOnB()
+        dj.fixDouble(1)
+        dj.fixCueHere(1, token = 2, heardSec = 10.4)
+        dj.fixReset(1)
+        assertNull(access.overrides[2])
+        assertEquals(SongFix.Grid(100.0, 0.2, 1) to 0.8, engine.grids[1])
+        assertEquals(100.0, dj.state.value.decks[1].music!!.bpm, 1e-9)
+    }
+
+    @Test
+    fun tappedTempoWithoutAGridAnchorsOnTheHeardBeat() = runTest {
+        entered()
+        engine.status = DjStatus(DjStatus.DJ, listOf(deck(1, 10.0, playing = true, live = true, gain = 1.0), deck(2, 10.55, playing = true)))
+        dj.pump(emptyList())
+        dj.fixBpm(1, 120.0, token = 2, heardSec = 10.4)
+        val (g, steadiness) = engine.grids[1]!!
+        assertEquals(120.0, g.bpm, 1e-9)
+        assertEquals(0.4, g.firstBeatSec, 1e-9)
+        assertEquals(-1, g.downbeatPhase)
+        assertEquals(1.0, steadiness, 0.0)
+    }
+
+    @Test
+    fun aFixForASongNoLongerOnTheDeckIsDropped() = runTest {
+        gridOnB()
+        dj.fixThisIsTheOne(1, token = 7, heardSec = 10.5)  // tapped on song 7, which was replaced before the fix ran
+        dj.fixCueHere(1, token = 7, heardSec = 10.5)
+        assertNull(access.overrides[2])
+        assertTrue(engine.grids.isEmpty())
+    }
+
+    @Test
+    fun heardPositionIsTheEnginePositionLessTheSpeakerDelay() =
+        assertEquals(10.3, DjSession.heardSec(deck(2, 10.55, playing = true), latencyMs = 250), 1e-9)
+
+    @Test
+    fun cueOverrideWinsOnLoad() = runTest {
+        access.overrides[2] = TrackOverrideEntity(2, cueSec = 12.0)
+        entered()  // loads song 2 on deck B
+        assertEquals(12.0 + 0.15, engine.loads.single().startSec, 1e-9)
+        assertEquals(12.0, dj.state.value.decks[1].cueSec, 1e-9)
+    }
+
+    @Test
+    fun cancellingLastCallBringsTheFadedDeckBack() = runTest {
+        for (cancelAt in listOf(16_000L, 40_000L)) {  // mid-fade, and after the deck has faded right out
+            entered()
+            engine.status = DjStatus(DjStatus.DJ, listOf(deck(1, 10.0, playing = true, live = true, gain = 1.0), deck(2, playing = true)))
+            dj.pump(emptyList())
+            now = 1_000
+            dj.lastCall(fadeOthers = true, faders = listOf(1f, 0.8f))
+            for (t in 2_000L..cancelAt step 1_000) { now = t; dj.pump(emptyList()) }
+            dj.cancelLastCall(faders = listOf(1f, 0.8f))
+            assertEquals(1 to 0.8f, engine.faders.last())
+            now += 1_000
+            dj.pump(emptyList())
+            assertEquals(1 to 0.8f, engine.faders.last())  // the ramp stays stopped
+            dj.pump(listOf(EngineEvent.DjExited(1)))
+        }
+    }
+
+    @Test
+    fun lastCallLocksAndReleasesLoops() = runTest {
+        entered()  // A live (song 1), B loaded with song 2
+        engine.status = DjStatus(DjStatus.DJ, listOf(deck(1, 10.0, playing = true, live = true, gain = 1.0, loop = 4), deck(2)))
+        dj.pump(emptyList())
+        now = 1_000
+        dj.lastCall(fadeOthers = true, faders = listOf(1f, 0.8f))
+        assertEquals(listOf(0 to 0, 1 to 0), engine.loops)
+        assertTrue(dj.state.value.lastCall)
+        assertFalse(dj.loadFromLibrary(1, lib[5]))
+        // half way through the 30 s fade, the other deck is at half its fader
+        now = 16_000
+        dj.pump(emptyList())
+        assertEquals(1 to 0.4f, engine.faders.last())
+        // the live song nearly over and the other deck silent: the safety net would count down; last call keeps it quiet
+        engine.status = DjStatus(DjStatus.DJ, listOf(deck(1, 195.0, playing = true, live = true, gain = 1.0), deck(2)))
+        for (t in 31_000L..60_000L step 1_000) { now = t; dj.pump(emptyList()) }
+        assertEquals(1 to 0f, engine.faders.last())
+        assertEquals(null, dj.state.value.countdownSec)
+        assertEquals(0, engine.exited)
+        // the live song ends: its deck stays empty
+        val loads = engine.loads.size
+        engine.status = DjStatus(DjStatus.DJ, listOf(deck(-1), deck(2)))
+        dj.pump(listOf(EngineEvent.DeckDone(1)))
+        assertEquals(loads, engine.loads.size)
+        dj.cancelLastCall()
+        assertFalse(dj.state.value.lastCall)
+        assertTrue(dj.loadFromLibrary(1, lib[5]))
+    }
+
+    @Test
+    fun liveRemainingIgnoresTheLoopLastCallReleases() = runTest {
+        entered()
+        engine.status = DjStatus(DjStatus.DJ, listOf(deck(1, 150.0, playing = true, live = true, gain = 1.0, loop = 8), deck(2)))
+        dj.pump(emptyList())
+        assertEquals(49.0, dj.liveRemainingSec()!!, 1e-9)  // end of audio 199
+    }
+
+    @Test
+    fun abandonDoesNotResumeParty() = runTest {
+        entered()
+        dj.abandon()
+        assertEquals(1, engine.exited)
+        dj.pump(listOf(EngineEvent.DjExited(1)))
+        assertFalse(dj.active)
+        assertEquals(null, exitedWith)
     }
 
     @Test

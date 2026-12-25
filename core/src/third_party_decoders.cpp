@@ -1,5 +1,11 @@
 #include "third_party_decoders.h"
 
+#include <cerrno>
+#include <cstdio>
+#include <fcntl.h>
+#include <sys/stat.h>
+#include <unistd.h>
+
 #if defined(__GNUC__)
 #pragma GCC diagnostic push
 #pragma GCC diagnostic ignored "-Wall"
@@ -23,9 +29,66 @@
 namespace nd {
 namespace {
 
+// Reads through its own dup of the caller's fd at its own position (pread), so the caller may close its fd and
+// two decoders on one fd never disturb each other. Never re-opens the file by path: Android lets the app read a
+// folder-picker document only through the fd it was handed (a path re-open is refused).
+class FdSource {
+ public:
+  explicit FdSource(int fd) : fd_(fd >= 0 ? ::fcntl(fd, F_DUPFD_CLOEXEC, 0) : -1) {
+    struct stat st {};
+    if (fd_ >= 0 && ::fstat(fd_, &st) == 0) size_ = st.st_size;
+  }
+  ~FdSource() { if (fd_ >= 0) ::close(fd_); }
+  FdSource(const FdSource&) = delete;
+  FdSource& operator=(const FdSource&) = delete;
+  bool ok() const { return fd_ >= 0; }
+  size_t read(void* out, size_t n) {
+    size_t done = 0;
+    while (done < n) {
+      const ssize_t r = ::pread(fd_, static_cast<char*>(out) + done, n - done, pos_);
+      if (r < 0 && errno == EINTR) continue;
+      if (r <= 0) break;  // end, or the file became unreadable (USB drive removed)
+      done += static_cast<size_t>(r);
+      pos_ += r;
+    }
+    return done;
+  }
+  // origin: 0 start, 1 current, 2 end (the dr_libs enums all use this order)
+  bool seek(int64_t offset, int origin) {
+    const int64_t p = origin == 0 ? offset : origin == 1 ? pos_ + offset : size_ + offset;
+    if (p < 0) return false;
+    pos_ = p;
+    return true;
+  }
+  int64_t tell() const { return pos_; }
+
+ private:
+  int fd_;
+  int64_t pos_ = 0;
+  int64_t size_ = 0;
+};
+
+static_assert(DRMP3_SEEK_SET == 0 && DRMP3_SEEK_CUR == 1 && DRMP3_SEEK_END == 2, "dr_mp3 seek order");
+static_assert(DRFLAC_SEEK_SET == 0 && DRFLAC_SEEK_CUR == 1 && DRFLAC_SEEK_END == 2, "dr_flac seek order");
+static_assert(DRWAV_SEEK_SET == 0 && DRWAV_SEEK_CUR == 1 && DRWAV_SEEK_END == 2, "dr_wav seek order");
+
+size_t onRead(void* u, void* out, size_t n) { return static_cast<FdSource*>(u)->read(out, n); }
+template <typename Origin>
+uint32_t onSeek(void* u, int offset, Origin origin) {
+  return static_cast<FdSource*>(u)->seek(offset, static_cast<int>(origin)) ? 1 : 0;
+}
+template <typename Int64>
+uint32_t onTell(void* u, Int64* cursor) {
+  *cursor = static_cast<Int64>(static_cast<FdSource*>(u)->tell());
+  return 1;
+}
+
 class Mp3 final : public NativeDecoder {
  public:
-  bool open(const std::string& p) { return ok_ = drmp3_init_file(&d_, p.c_str(), nullptr); }
+  explicit Mp3(int fd) : src_(fd) {}
+  bool open() {
+    return ok_ = src_.ok() && drmp3_init(&d_, onRead, onSeek<drmp3_seek_origin>, onTell<drmp3_int64>, nullptr, &src_, nullptr);
+  }
   ~Mp3() override { if (ok_) drmp3_uninit(&d_); }
   int channels() const override { return static_cast<int>(d_.channels); }
   int sampleRate() const override { return static_cast<int>(d_.sampleRate); }
@@ -39,13 +102,17 @@ class Mp3 final : public NativeDecoder {
   bool seek(uint64_t f) override { return drmp3_seek_to_pcm_frame(&d_, f); }
 
  private:
+  FdSource src_;
   drmp3 d_{};
   bool ok_ = false;
 };
 
 class Flac final : public NativeDecoder {
  public:
-  bool open(const std::string& p) { return (d_ = drflac_open_file(p.c_str(), nullptr)) != nullptr; }
+  explicit Flac(int fd) : src_(fd) {}
+  bool open() {
+    return src_.ok() && (d_ = drflac_open(onRead, onSeek<drflac_seek_origin>, onTell<drflac_int64>, &src_, nullptr)) != nullptr;
+  }
   ~Flac() override { if (d_) drflac_close(d_); }
   int channels() const override { return d_->channels; }
   int sampleRate() const override { return static_cast<int>(d_->sampleRate); }
@@ -54,12 +121,14 @@ class Flac final : public NativeDecoder {
   bool seek(uint64_t f) override { return drflac_seek_to_pcm_frame(d_, f); }
 
  private:
+  FdSource src_;
   drflac* d_ = nullptr;
 };
 
 class Wav final : public NativeDecoder {
  public:
-  bool open(const std::string& p) { return ok_ = drwav_init_file(&d_, p.c_str(), nullptr); }
+  explicit Wav(int fd) : src_(fd) {}
+  bool open() { return ok_ = src_.ok() && drwav_init(&d_, onRead, onSeek<drwav_seek_origin>, onTell<drwav_int64>, &src_, nullptr); }
   ~Wav() override { if (ok_) drwav_uninit(&d_); }
   int channels() const override { return d_.channels; }
   int sampleRate() const override { return static_cast<int>(d_.sampleRate); }
@@ -68,15 +137,26 @@ class Wav final : public NativeDecoder {
   bool seek(uint64_t f) override { return drwav_seek_to_pcm_frame(&d_, f); }
 
  private:
+  FdSource src_;
   drwav d_{};
   bool ok_ = false;
 };
 
 class Ogg final : public NativeDecoder {
  public:
-  bool open(const std::string& p) {
+  explicit Ogg(int fd) : fd_(fd) {}
+  // shortcut: stb_vorbis reads only through a FILE*, whose dup shares the caller's file position; fine while each
+  // fd feeds one decoder at a time (the app closes its fd right after opening). Move to pread if that changes.
+  bool open() {
+    const int dupFd = fd_ >= 0 ? ::fcntl(fd_, F_DUPFD_CLOEXEC, 0) : -1;
+    FILE* f = dupFd >= 0 ? ::fdopen(dupFd, "rb") : nullptr;
+    if (!f) {
+      if (dupFd >= 0) ::close(dupFd);
+      return false;
+    }
+    std::fseek(f, 0, SEEK_SET);
     int err = 0;
-    d_ = stb_vorbis_open_filename(p.c_str(), &err, nullptr);
+    d_ = stb_vorbis_open_file(f, 1, &err, nullptr);  // owns f from here: closes it on failure too
     if (!d_) return false;
     info_ = stb_vorbis_get_info(d_);
     return true;
@@ -103,22 +183,23 @@ class Ogg final : public NativeDecoder {
   bool seek(uint64_t f) override { return stb_vorbis_seek(d_, static_cast<unsigned>(f)) != 0; }
 
  private:
+  int fd_;
   stb_vorbis* d_ = nullptr;
   stb_vorbis_info info_{};
 };
 
 template <typename T>
-std::unique_ptr<NativeDecoder> openAs(const std::string& p) {
-  auto d = std::make_unique<T>();
-  if (!d->open(p)) return nullptr;
+std::unique_ptr<NativeDecoder> openAs(int fd) {
+  auto d = std::make_unique<T>(fd);
+  if (!d->open()) return nullptr;
   return d;
 }
 
 }  // namespace
 
-std::unique_ptr<NativeDecoder> openMp3(const std::string& p) { return openAs<Mp3>(p); }
-std::unique_ptr<NativeDecoder> openFlac(const std::string& p) { return openAs<Flac>(p); }
-std::unique_ptr<NativeDecoder> openOgg(const std::string& p) { return openAs<Ogg>(p); }
-std::unique_ptr<NativeDecoder> openWav(const std::string& p) { return openAs<Wav>(p); }
+std::unique_ptr<NativeDecoder> openMp3(int fd) { return openAs<Mp3>(fd); }
+std::unique_ptr<NativeDecoder> openFlac(int fd) { return openAs<Flac>(fd); }
+std::unique_ptr<NativeDecoder> openOgg(int fd) { return openAs<Ogg>(fd); }
+std::unique_ptr<NativeDecoder> openWav(int fd) { return openAs<Wav>(fd); }
 
 }  // namespace nd

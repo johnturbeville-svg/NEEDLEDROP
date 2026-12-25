@@ -59,4 +59,28 @@ class LibraryMigrationTest {
         }
         db.query("SELECT downbeatPhase FROM music_analysis WHERE trackId = 8").use { it.moveToFirst(); assertTrue(it.isNull(0)) }
     }
+
+    @Test
+    fun migrate3To4KeepsRowsAndAddsOverrides() {
+        helper.createDatabase("mig4.db", 3).apply {
+            execSQL("INSERT INTO sources (id, treeUri, kind, displayName, mounted, lastScanMs) VALUES (1, 'content://t', 'FOLDER', 'Music', 1, 5)")
+            execSQL(
+                "INSERT INTO tracks (id, fingerprint, sourceId, uri, relPath, ext, title, artist, album, year, genre, durationMs, dateAddedMs, present) " +
+                    "VALUES (7, 'fp', 1, 'content://t/a.mp3', 'a.mp3', 'mp3', 'Saturday', 'Chicago', 'VII', 1976, 'Rock', 200000, 9, 1)",
+            )
+            execSQL(
+                "INSERT INTO music_analysis (trackId, failed, bpm, firstBeatSec, steadiness, keyTonic, keyMinor, chords, waveform, downbeatPhase, downbeatConfidence) " +
+                    "VALUES (7, 0, 124, 0.25, 0.9, 9, 1, '', X'', 2, 0.8)",
+            )
+            close()
+        }
+        val db = helper.runMigrationsAndValidate("mig4.db", 4, true, MIGRATION_3_4)
+        db.query("SELECT title FROM tracks WHERE id = 7").use { it.moveToFirst(); assertEquals("Saturday", it.getString(0)) }
+        db.query("SELECT bpm, downbeatPhase FROM music_analysis WHERE trackId = 7").use {
+            it.moveToFirst()
+            assertEquals(124.0, it.getDouble(0), 0.0)
+            assertEquals(2, it.getInt(1))
+        }
+        db.query("SELECT COUNT(*) FROM track_overrides").use { it.moveToFirst(); assertEquals(0, it.getInt(0)) }
+    }
 }

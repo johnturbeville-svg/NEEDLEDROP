@@ -5,6 +5,9 @@ import android.media.AudioAttributes
 import android.media.AudioFocusRequest
 import android.media.AudioManager
 import android.app.NotificationManager
+import com.needledrop.domain.AutoPick
+import com.needledrop.domain.LastCall
+import com.needledrop.domain.LastCallTimer
 import com.needledrop.domain.LatencyCalibrator
 import com.needledrop.domain.PartyQueue
 import com.needledrop.domain.PlayOrder
@@ -53,6 +56,7 @@ data class PartyUiState(
     val volume: VolumeSettings = VolumeSettings.DEFAULT,
     val partyBoost: Boolean = false,
     val beatmix: Boolean = true,
+    val minSongSec: Int = AutoPick.DEFAULT_MIN_SONG_SEC,
     val dndOn: Boolean = false,
     /** Where the listener is in the current song: engine position minus the speaker delay. */
     val displayPositionSec: Double = 0.0,
@@ -65,8 +69,12 @@ data class PartyUiState(
     val music: NowPlayingMusic? = null,
     /** Planned transition into [next]: 0 cold, 1 fade, 2 beatmix, -1 none. */
     val nextKind: Int = -1,
+    /** What the last Start is doing or why it played nothing (the only report a phone without adb gives), else null. */
+    val notice: String? = null,
     /** Seconds recorded so far while a set recording runs (it outlives DJ Mode), else null. */
     val recordingSec: Int? = null,
+    /** Last call's end time (wall clock), or null when none is set. */
+    val lastCallAtMs: Long? = null,
 )
 
 /**
@@ -78,7 +86,7 @@ class PartyController(
     private val library: LibraryRepository,
     files: FileAccess,
     val settings: PrefsSettingsStore,
-) : DjControls {
+) : DjControls, EqControls {
     private val thread = Executors.newSingleThreadExecutor { Thread(it, "needledrop-player") }.asCoroutineDispatcher()
     private val scope = CoroutineScope(SupervisorJob() + thread)
     private val am = context.getSystemService(AudioManager::class.java)
@@ -88,7 +96,18 @@ class PartyController(
     @Volatile private var tracks: List<Track> = emptyList()
     @Volatile private var playlists: Map<Long, List<Long>> = emptyMap()
     @Volatile private var engineCreated = false
-    private val engine by lazy { NativeEngine().also { engineCreated = true } }
+    private val eqBinding: SpeakerEqBinding = SpeakerEqStore(context).let { store ->
+        SpeakerEqBinding(store.load(), save = store::save, newId = { java.util.UUID.randomUUID().toString() },
+            apply = { p -> if (engineCreated) engine.setSpeakerEq(p.gainsDb.toFloatArray(), p.mono) })
+    }
+    /** Speaker EQ presets and the one playing now. */
+    val eq: StateFlow<EqUiState> = eqBinding.state
+    private val engine: NativeEngine by lazy {
+        NativeEngine().also { e ->
+            engineCreated = true
+            eqBinding.current().let { e.setSpeakerEq(it.gainsDb.toFloatArray(), it.mono) }
+        }
+    }
     private var outputOn = false
     private var outputIdleSinceMs = 0L
     private var lastOutputAttemptMs = 0L
@@ -96,7 +115,7 @@ class PartyController(
     private val latencyStore = OutputLatencyStore(context)
     @Volatile private var calibrating = false
     private var outputDevice: Pair<Int, android.media.AudioDeviceInfo?> = 0 to null
-    private val queue = PartyQueue({ tracks }, { playlists }, Random.Default)
+    private val queue = PartyQueue({ tracks }, { playlists }, Random.Default, minSongMs = { settings.minSongSec * 1000L })
     private val player by lazy { PartyPlayer(engine, LibraryTrackAccess(library, files), queue, settings) }
     private val dj by lazy {
         DjSession(engine, LibraryTrackAccess(library, files), queue, settings, latencyMs = { _state.value.displayLatencyMs },
@@ -106,10 +125,13 @@ class PartyController(
     private fun djActive() = engineCreated && dj.active
     private fun recording() = engineCreated && recorder.recording
     @Volatile private var mix = DjMix()
+    private val lastCallTimer = LastCallTimer()  // player thread only
+    private var lastCallEnding = false  // waiting for DJ Mode to hand back before stopping
     private val _dj = MutableStateFlow(DjUiState())
     val djState: StateFlow<DjUiState> = _dj
 
-    private val _state = MutableStateFlow(PartyUiState(volume = settings.volume, partyBoost = settings.partyBoost, beatmix = settings.beatmix))
+    private val _state = MutableStateFlow(PartyUiState(volume = settings.volume, partyBoost = settings.partyBoost, beatmix = settings.beatmix,
+        minSongSec = settings.minSongSec))
     val state: StateFlow<PartyUiState> = _state
 
     private val focusRequest = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
@@ -129,6 +151,7 @@ class PartyController(
                     if (dj.active) { dj.pump(engine.pollEvents()); publishDj() } else player.pump()
                     publish()
                 }
+                if (engineCreated) tickLastCall()
                 if (engineCreated) { syncOutput(); refreshLatency() }
                 delay(50)
             }
@@ -169,7 +192,16 @@ class PartyController(
         if (st.displayLatencyMs != ms || st.latencyCalibrated != (calibrated != null) || st.outputName != name) {
             _state.value = st.copy(displayLatencyMs = ms, latencyCalibrated = calibrated != null, outputName = name)
         }
+        // a speaker without a name gets Flat: its picks can't be told apart from other nameless speakers
+        device()?.let { d -> eqBinding.onSpeaker(d.productName.takeIf { it.isNotBlank() }?.let { OutputLatencyStore.deviceKey(d.type, it) }) }
     }
+
+    override fun eqSelect(id: String) = eqBinding.eqSelect(id)
+    override fun eqGain(band: Int, db: Float) = eqBinding.eqGain(band, db)
+    override fun eqMono(on: Boolean) = eqBinding.eqMono(on)
+    override fun eqNew() = eqBinding.eqNew()
+    override fun eqRename(id: String, name: String) = eqBinding.eqRename(id, name)
+    override fun eqDelete(id: String) = eqBinding.eqDelete(id)
 
     /** Pauses the party and plays calibration clicks on the current output until [finishCalibration]. */
     fun startCalibration() = scope.launch {
@@ -236,14 +268,61 @@ class PartyController(
             volume = settings.volume,
             partyBoost = settings.partyBoost,
             beatmix = settings.beatmix,
+            minSongSec = settings.minSongSec,
             dndOn = dnd.enabled.value,
             music = currentMusic(),
             nextKind = if (_state.value.active) engine.nextTransitionKind() else -1,
             recordingSec = if (recording()) recorder.elapsedSec else null,
+            lastCallAtMs = lastCallTimer.endAtMs,
         )
         val active = _state.value.active
         if (wasActive && !active) partyOver()
         wasActive = active
+    }
+
+    /** Last call at [endAtMs] (wall clock): the song then playing finishes (<= 2 min left) or fades, then the party ends. */
+    fun setLastCall(endAtMs: Long) = scope.launch { lastCallTimer.set(endAtMs); publish() }
+
+    fun cancelLastCall() = scope.launch {
+        lastCallTimer.cancel()
+        lastCallEnding = false
+        if (engineCreated) {
+            engine.cancelLastCallFade()
+            player.lastCall = false
+            if (dj.active) { dj.cancelLastCall(faders = mix.fader); publishDj() }
+        }
+        publish()
+    }
+
+    private suspend fun tickLastCall() {
+        if (lastCallEnding) {
+            if (!dj.active) { lastCallEnding = false; endLastCall() }
+            return
+        }
+        if (lastCallTimer.phase == LastCallTimer.Phase.OFF) return
+        val inDj = dj.active
+        val remaining = if (inDj) dj.liveRemainingSec() else player.remainingSec()
+        when (lastCallTimer.tick(System.currentTimeMillis(), paused = !_state.value.playing, remainingSec = remaining)) {
+            LastCallTimer.Action.NONE -> return
+            LastCallTimer.Action.PLAY_OUT -> beginLastCall(inDj, fade = false)
+            LastCallTimer.Action.FADE -> beginLastCall(inDj, fade = true)
+            // the engine drops new songs while DJ Mode is handing back, so stop only once it has
+            LastCallTimer.Action.END -> if (inDj) { dj.abandon(); lastCallEnding = true } else endLastCall()
+        }
+        publish()
+    }
+
+    private suspend fun beginLastCall(inDj: Boolean, fade: Boolean) {
+        player.lastCall = true
+        if (inDj) { dj.lastCall(fadeOthers = true, faders = mix.fader); publishDj() }
+        if (fade) engine.lastCallFade(LastCall.FADE_SEC)
+    }
+
+    private suspend fun endLastCall() {
+        player.stop()
+        player.lastCall = false
+        engine.cancelLastCallFade()  // takes effect when the next party starts: the engine is paused
+        publish()  // inactive now: partyOver() stops the recording, turns alerts back on, releases focus
     }
 
     /** The music ran out: give the phone back (alerts and audio focus). */
@@ -252,6 +331,8 @@ class PartyController(
         dnd.disable()
         am.abandonAudioFocusRequest(focusRequest)
     }
+
+    private fun report(msg: String) = msg.also { android.util.Log.w("Needledrop", "Start: $it") }
 
     private fun focusGranted() = am.requestAudioFocus(focusRequest) != AudioManager.AUDIOFOCUS_REQUEST_FAILED
 
@@ -267,12 +348,23 @@ class PartyController(
     }
 
     fun start(order: PlayOrder) = scope.launch {
+        _state.value = _state.value.copy(notice = "Starting the party…")
         tracks = library.tracksSnapshot()
         playlists = library.playlists()
-        if (!focusGranted()) return@launch  // e.g. during a phone call
+        if (!focusGranted()) {  // e.g. during a phone call
+            _state.value = _state.value.copy(notice = report("Couldn't get the audio: a call or another app has it."))
+            return@launch
+        }
         am.setStreamVolume(AudioManager.STREAM_MUSIC, am.getStreamMaxVolume(AudioManager.STREAM_MUSIC), 0)
         player.start(order)
-        _state.value = _state.value.copy(active = true)
+        val why = player.problem?.let { p ->
+            if (player.state == PartyPlayer.State.STOPPED && p.startsWith("No songs")) {
+                val avail = tracks.filter { it.available }
+                "$p ${tracks.size} in the library, ${avail.size} available, " +
+                    "${avail.count { AutoPick.eligible(it, settings.minSongSec * 1000L) }} long enough to auto-play."
+            } else p
+        }
+        _state.value = _state.value.copy(active = true, notice = why?.let(::report))
         publish()
         connectSession()
     }
@@ -309,6 +401,7 @@ class PartyController(
     fun setVolumeCap(capPercent: Int?) = scope.launch { player.setVolume(settings.volume.withCap(capPercent)); publish() }
     fun setPartyBoost(on: Boolean) = scope.launch { player.setPartyBoost(on); publish() }
     fun setBeatmix(on: Boolean) = scope.launch { player.setBeatmix(on); publish() }
+    fun setMinSongSec(sec: Int) = scope.launch { settings.minSongSec = sec; publish() }
     fun playNext(t: Track) = scope.launch { queue.playNext(t); publish() }
     fun move(from: Int, to: Int) = scope.launch { queue.move(from, to); publish() }
     fun remove(i: Int) = scope.launch { queue.remove(i); publish() }
@@ -371,15 +464,45 @@ class PartyController(
     override fun djBend(deck: Int, dir: Int) = engine.djBend(deck, dir)
 
     // Discrete actions are engine commands (one producer): the player thread sends them.
-    override fun djPlay(deck: Int, on: Boolean) { scope.launch { engine.djPlay(deck, on); dj.touch(); publishDj() } }
+    override fun djPlay(deck: Int, on: Boolean) {
+        scope.launch {
+            if (on && dj.lastCallLocked) return@launch  // last call wins
+            engine.djPlay(deck, on); dj.touch(); publishDj()
+        }
+    }
     override fun djKeyLock(deck: Int, on: Boolean) {
         setMix(mix.copy(keyLock = mix.keyLock.with(deck, on)))
         scope.launch { engine.djSetKeyLock(deck, on) }
     }
-    override fun djLoop(deck: Int, beats: Int) { scope.launch { engine.djSetLoop(deck, beats) } }
+    override fun djLoop(deck: Int, beats: Int) {
+        scope.launch { if (beats == 0 || !dj.lastCallLocked) engine.djSetLoop(deck, beats) }  // a loop would hold off the end
+    }
     override fun djSync(deck: Int) { scope.launch { engine.djSync(deck) } }
     fun djLoad(deck: Int, t: Track) = scope.launch { dj.loadFromLibrary(deck, t); publishDj(); publish() }
     override fun djBackToStart(deck: Int) { scope.launch { dj.backToStart(deck); publishDj() } }
+    override fun djFixHalve(deck: Int) { scope.launch { dj.fixHalve(deck); publishDj() } }
+    override fun djFixDouble(deck: Int) { scope.launch { dj.fixDouble(deck); publishDj() } }
+    override fun djFixBpm(deck: Int, bpm: Double) {
+        val (token, heard) = heardNow(deck) ?: return
+        scope.launch { dj.fixBpm(deck, bpm, token, heard); publishDj() }
+    }
+    override fun djFixOne(deck: Int) {
+        val (token, heard) = heardNow(deck) ?: return
+        scope.launch { dj.fixThisIsTheOne(deck, token, heard); publishDj() }
+    }
+    override fun djFixKey(deck: Int, tonic: Int, minor: Boolean) { scope.launch { dj.fixKey(deck, tonic, minor); publishDj() } }
+    override fun djFixCue(deck: Int) {
+        val (token, heard) = heardNow(deck) ?: return
+        scope.launch { dj.fixCueHere(deck, token, heard); publishDj() }
+    }
+
+    /** At the tap, on the caller's thread: the deck's song and the position heard right now (a lock-free engine read). */
+    private fun heardNow(deck: Int): Pair<Long, Double>? {
+        if (!engineCreated) return null
+        val s = engine.djStatus().decks.getOrNull(deck)?.takeIf { it.token >= 0 } ?: return null
+        return s.token to DjSession.heardSec(s, _state.value.displayLatencyMs)
+    }
+    override fun djFixReset(deck: Int) { scope.launch { dj.fixReset(deck); publishDj() } }
 
     override fun toggleRecording() {
         scope.launch {

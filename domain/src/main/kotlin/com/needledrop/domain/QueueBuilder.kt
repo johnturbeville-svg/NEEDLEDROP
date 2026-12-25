@@ -5,12 +5,14 @@ import kotlin.random.Random
 object QueueBuilder {
     private val tieBreak = compareBy<Track>({ it.artist.lowercase() }, { it.album.lowercase() }, { it.title.lowercase() })
 
-    fun build(order: PlayOrder, library: List<Track>, playlists: Map<Long, List<Long>>, random: Random): List<Track> {
-        val lib = library.filter { it.available }
+    /** Every order except a playlist (a hand-made list) skips songs shorter than [minSongMs] and set recordings. */
+    fun build(order: PlayOrder, library: List<Track>, playlists: Map<Long, List<Long>>, random: Random, minSongMs: Long = 0): List<Track> {
+        val all = library.filter { it.available }
+        val lib = all.filter { AutoPick.eligible(it, minSongMs) }
         fun shuffled(tracks: List<Track>) = spreadArtists(tracks.shuffled(random), random)
         return when (order) {
             is PlayOrder.ShufflePlaylist -> {
-                val byId = lib.associateBy { it.id }
+                val byId = all.associateBy { it.id }
                 shuffled(playlists[order.playlistId].orEmpty().distinct().mapNotNull { byId[it] })
             }
             PlayOrder.ShuffleLibrary -> shuffled(lib)

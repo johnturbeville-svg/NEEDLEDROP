@@ -139,6 +139,11 @@ TEST(RealTime, djRenderDoesNotAllocate) {
     e.djSetPitch(1, 0.84 + 0.32 * ((i % 90) / 89.0));
     e.djBend(1, (i / 40) % 3 - 1);
     if (i % 100 == 50) e.djSetKeyLock(1, (i / 100) % 2 == 1);
+    const float g = static_cast<float>(i % 25) - 12.0f;
+    const float eq[nd::kEqBands] = {g, -g, g * 0.5f, 3, -3};
+    e.setSpeakerEq(eq, i % 200 < 100);
+    if (i == 10) e.lastCallFade(30.0);
+    if (i == 300) e.cancelLastCallFade();
     Counting c;
     e.render(buf.data(), 256);
     allocs += c.count();

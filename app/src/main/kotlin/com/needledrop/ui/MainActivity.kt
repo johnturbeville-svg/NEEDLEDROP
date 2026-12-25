@@ -15,12 +15,10 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Surface
 import androidx.compose.material3.VerticalDivider
 import androidx.compose.material3.adaptive.currentWindowAdaptiveInfo
-import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -41,7 +39,8 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContent {
-            MaterialTheme(colorScheme = darkColorScheme()) {
+            val daylight by vm.daylight.collectAsState()
+            NdTheme(daylight) {
                 Surface(Modifier.fillMaxSize().safeDrawingPadding()) { App(vm) }
             }
         }
@@ -58,12 +57,14 @@ private fun App(vm: PartyViewModel) {
     val tracks by vm.tracks.collectAsState()
     val progress by vm.progress.collectAsState()
     val fullProgress by vm.fullProgress.collectAsState()
+    val unreadable by vm.unreadable.collectAsState()
     val sources by vm.sources.collectAsState()
     val playlists by vm.playlists.collectAsState()
     val scanning by vm.scanning.collectAsState()
     val onboarded by vm.onboarded.collectAsState()
     var screen by remember { mutableStateOf(Screen.Party) }
     val djs by vm.dj.collectAsState()
+    val daylight by vm.daylight.collectAsState()
     var libraryDeck by remember { mutableStateOf(0) }
     // DJ Mode ended (Auto, safety net, or the party): back to the party. Reads the live value, not the collected
     // one, which can still say PARTY for a frame after the DJ button.
@@ -72,6 +73,16 @@ private fun App(vm: PartyViewModel) {
     }
     var showOrder by remember { mutableStateOf(false) }
     var showQueue by remember { mutableStateOf(false) }
+    val eq by vm.party.eq.collectAsState()
+    var eqSheet by remember { mutableStateOf<Boolean?>(null) }  // null: hidden; true: from Settings (rename / delete)
+    var showLastCall by remember { mutableStateOf(false) }
+    val eqSheetHost = @Composable {
+        eqSheet?.let { manage -> ModalBottomSheet(onDismissRequest = { eqSheet = null }) { EqSheet(eq, vm.party, manage) } }
+        if (showLastCall) ModalBottomSheet(onDismissRequest = { showLastCall = false }) {
+            LastCallSheet(s.lastCallAtMs, System::currentTimeMillis,
+                onSet = { vm.party.setLastCall(it); showLastCall = false }, onCancel = { vm.party.cancelLastCall(); showLastCall = false })
+        }
+    }
     var exporting by remember { mutableStateOf<PlaylistSummary?>(null) }
     val scope = rememberCoroutineScope()
 
@@ -120,7 +131,10 @@ private fun App(vm: PartyViewModel) {
     if (screen == Screen.Dj) {
         BackHandler {}  // leaving DJ Mode is Auto, never an accidental back swipe
         DjScreen(djs, s.displayLatencyMs, vm.party, onLoad = { libraryDeck = it; screen = Screen.Library },
-            onAuto = { vm.party.exitDj() }, playing = s.playing)
+            onAuto = { vm.party.exitDj() }, playing = s.playing, eqName = eq.selected.name, onEq = { eqSheet = false },
+            loadArt = vm.art::load, lastCallAtMs = s.lastCallAtMs, onLastCall = { showLastCall = true },
+            daylight = daylight, onDaylight = vm::toggleDaylight)
+        eqSheetHost()
         return
     }
 
@@ -141,7 +155,13 @@ private fun App(vm: PartyViewModel) {
             onCalibrate = { screen = Screen.Calibrate },
             beatmix = s.beatmix,
             onBeatmix = { vm.party.setBeatmix(it) },
+            minSongSec = s.minSongSec,
+            onMinSongSec = { vm.party.setMinSongSec(it) },
+            eqName = eq.selected.name,
+            onSpeakerEq = { eqSheet = true },
+            unreadable = unreadable,
         )
+        eqSheetHost()
         return
     }
 
@@ -166,6 +186,12 @@ private fun App(vm: PartyViewModel) {
             modifier = m,
             onDj = { vm.party.enterDj(); screen = Screen.Dj },
             onStopRecording = { vm.party.toggleRecording() },
+            eqName = eq.selected.name,
+            onEq = { eqSheet = false },
+            loadArt = vm.art::load,
+            onLastCall = { showLastCall = true },
+            daylight = daylight,
+            onDaylight = vm::toggleDaylight,
         )
     }
     val queue = @Composable { m: Modifier ->
@@ -183,6 +209,7 @@ private fun App(vm: PartyViewModel) {
         party(Modifier)
     }
 
+    eqSheetHost()
     if (showQueue) ModalBottomSheet(onDismissRequest = { showQueue = false }) { queue(Modifier) }
     if (showOrder) ModalBottomSheet(onDismissRequest = { showOrder = false }) {
         OrderPicker(tracks, playlists, onPick = {

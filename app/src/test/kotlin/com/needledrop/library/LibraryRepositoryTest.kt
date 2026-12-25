@@ -84,6 +84,15 @@ class LibraryRepositoryTest {
     }
 
     @Test
+    fun scanPicksUpM4aAacAndOpus() = runTest {
+        repo.addSource(SRC, SourceKind.FOLDER, "Music")
+        for ((i, name) in listOf("a.m4a", "b.AAC", "c.opus", "d.mp4", "e.mp3").withIndex()) add(name, "fp-$i")
+        repo.rescan()
+        val names = repo.tracks().first().map { it.uri.substringAfterLast('/') }.toSet()
+        assertEquals(setOf("a.m4a", "b.AAC", "c.opus", "e.mp3"), names)
+    }
+
+    @Test
     fun laterAdditionsUseScanTime() = runTest {
         repo.addSource(SRC, SourceKind.FOLDER, "Music")
         add("a.mp3", "fp-a")
@@ -183,7 +192,7 @@ class LibraryRepositoryTest {
     fun unsupportedExtensionsIgnored() = runTest {
         repo.addSource(SRC, SourceKind.FOLDER, "Music")
         add("a.mp3", "fp-a")
-        add("b.aac", "fp-b")
+        add("b.wma", "fp-b")
         add("cover.jpg", "fp-c")
         add("c.OGG", "fp-d")
         add("d.wav", "fp-e")
@@ -247,6 +256,41 @@ class LibraryRepositoryTest {
         val pid = repo.savePlaylist("Beach", ids)
         assertEquals(ids, repo.playlists().getValue(pid))
         assertEquals("#EXTM3U\nRock/a.mp3\nb.mp3\n", repo.exportPlaylistM3u(pid))
+    }
+
+    @Test
+    fun overridesSurviveReanalysis() = runTest {
+        repo.addSource(SRC, SourceKind.FOLDER, "Music")
+        add("a.mp3", "fp-a")
+        repo.rescan()
+        val id = repo.tracks().first().single().id
+        repo.analyzeNow(id)
+        repo.analyzeFullNow(id)
+        repo.saveOverride(TrackOverrideEntity(id, bpm = 128.0, keyTonic = 4, keyMinor = false, gridFixed = true))
+        repo.analyzeFullNow(id)
+        repo.rescan()
+        val m = repo.musicFor(id)!!
+        assertEquals(128.0, m.bpm, 0.0)
+        assertEquals(4, m.keyTonic)
+        assertEquals(1.0, m.steadiness, 0.0)
+        val t = repo.tracks().first().single()
+        assertEquals(128.0, t.bpm)
+        assertEquals(4, t.keyTonic)
+        assertEquals(false, t.keyMinor)
+        repo.clearOverride(id)
+        assertEquals(124.0, repo.musicFor(id)!!.bpm, 0.0)
+        assertEquals(9, repo.tracks().first().single().keyTonic)
+    }
+
+    @Test
+    fun removingASourceDeletesItsOverrides() = runTest {
+        repo.addSource(SRC, SourceKind.FOLDER, "Music")
+        add("a.mp3", "fp-a")
+        repo.rescan()
+        val id = repo.tracks().first().single().id
+        repo.saveOverride(TrackOverrideEntity(id, cueSec = 3.0))
+        repo.removeSource(SRC)
+        assertEquals(null, repo.overrideFor(id))
     }
 
     @Test

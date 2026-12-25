@@ -58,6 +58,7 @@ class DjMixer {
   void play(int deck, bool on);
   void keyLock(int deck, bool on);
   void loop(int deck, int beats);
+  void setGrid(int deck, const BeatGrid& g);
   void sync(int deck);
   bool exit();  // starts the handback glide; false (nothing started) when no deck has a song
   // Adds n frames into out (buf: scratch of n stereo frames). When the handback glide ends, returns true

@@ -11,6 +11,8 @@ class PartyQueue(
     private val libraryProvider: () -> List<Track>,
     private val playlists: () -> Map<Long, List<Long>>,
     private val random: Random,
+    /** Automatic picks skip songs shorter than this (0 = off); read on every pick so a settings change applies at once. */
+    private val minSongMs: () -> Long = { 0 },
 ) {
     var current: Track? = null
         private set
@@ -41,7 +43,7 @@ class PartyQueue(
         this.order = order
         played.clear()
         similarPeek = null
-        val q = QueueBuilder.build(order, libraryProvider(), playlists(), random)
+        val q = QueueBuilder.build(order, libraryProvider(), playlists(), random, minSongMs())
         current = q.firstOrNull()
         current?.let { played += it.id }
         upNextIds.clear()
@@ -56,7 +58,7 @@ class PartyQueue(
         val cached = similarPeek
         val lib = libraryProvider()
         if (cached != null && lib.any { it.id == cached.id && it.available } && cached.id !in played) return cached
-        return Similar.pick(last, lib, played, random).also { similarPeek = it }
+        return Similar.pick(last, lib, played, random, minSongMs()).also { similarPeek = it }
     }
 
     fun advance(): Track? {
@@ -121,7 +123,7 @@ class PartyQueue(
     fun switchOrder(order: PlayOrder) {
         this.order = order
         similarPeek = null
-        val q = QueueBuilder.build(order, libraryProvider(), playlists(), random)
+        val q = QueueBuilder.build(order, libraryProvider(), playlists(), random, minSongMs())
         upNextIds.clear()
         upNextIds += q.map { it.id }.filter { it !in played && it != current?.id }
         changed()

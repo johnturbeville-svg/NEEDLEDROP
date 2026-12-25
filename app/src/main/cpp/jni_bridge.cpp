@@ -13,6 +13,7 @@
 #include "nd/decoder.h"
 #include "nd/engine.h"
 #include "nd/gain.h"
+#include "media_decoder.h"
 #include "oboe_output.h"
 
 namespace nd { const char* version(); }
@@ -56,7 +57,7 @@ nd::TrackTiming timing(JNIEnv* env, jdoubleArray a) {
 
 // Takes ownership of fd (closes it); returns nullptr if it can't be decoded.
 std::unique_ptr<nd::Decoder> openOwned(int fd, const std::string& ext) {
-  auto d = nd::openDecoderFd(fd, ext);
+  auto d = nd::openDecoderFd(fd, ext, openMediaDecoder);
   if (fd >= 0) ::close(fd);
   return d;
 }
@@ -123,6 +124,14 @@ JNIEXPORT void JNICALL FN(nativeSetBeatmixAllowed)(JNIEnv*, jclass, jlong h, jbo
 }
 JNIEXPORT jint JNICALL FN(nativeNextTransitionKind)(JNIEnv*, jclass, jlong h) { return H(h)->engine.nextTransitionKind(); }
 JNIEXPORT void JNICALL FN(nativeSetMasterGain)(JNIEnv*, jclass, jlong h, jfloat g) { H(h)->engine.setMasterGain(g); }
+JNIEXPORT void JNICALL FN(nativeSetSpeakerEq)(JNIEnv* env, jclass, jlong h, jfloatArray gains, jboolean mono) {
+  if (env->GetArrayLength(gains) != nd::kEqBands) return;
+  float g[nd::kEqBands];
+  env->GetFloatArrayRegion(gains, 0, nd::kEqBands, g);
+  H(h)->engine.setSpeakerEq(g, mono);
+}
+JNIEXPORT void JNICALL FN(nativeLastCallFade)(JNIEnv*, jclass, jlong h, jdouble sec) { H(h)->engine.lastCallFade(sec); }
+JNIEXPORT void JNICALL FN(nativeCancelLastCallFade)(JNIEnv*, jclass, jlong h) { H(h)->engine.cancelLastCallFade(); }
 JNIEXPORT jdouble JNICALL FN(nativePositionSec)(JNIEnv*, jclass, jlong h) { return H(h)->engine.positionSec(); }
 JNIEXPORT jdouble JNICALL FN(nativeNextTransitionAtSec)(JNIEnv*, jclass, jlong h) {
   return H(h)->engine.nextTransitionAtSec();
@@ -164,6 +173,15 @@ JNIEXPORT void JNICALL FN(nativeDjSetKeyLock)(JNIEnv*, jclass, jlong h, jint dec
 }
 JNIEXPORT void JNICALL FN(nativeDjSetLoop)(JNIEnv*, jclass, jlong h, jint deck, jint beats) { H(h)->engine.djSetLoop(deck, beats); }
 JNIEXPORT void JNICALL FN(nativeDjSync)(JNIEnv*, jclass, jlong h, jint deck) { H(h)->engine.djSync(deck); }
+JNIEXPORT void JNICALL FN(nativeDjSetGrid)(JNIEnv*, jclass, jlong h, jint deck, jdouble bpm, jdouble first, jint phase,
+                                           jdouble steadiness) {
+  nd::BeatGrid g;
+  g.bpm = bpm;
+  g.firstBeatSec = first;
+  g.downbeatPhase = phase;
+  g.steadiness = steadiness;
+  H(h)->engine.djSetGrid(deck, g);
+}
 
 // Layout documented in domain DjStatus.fromArray.
 JNIEXPORT jdoubleArray JNICALL FN(nativeDjStatus)(JNIEnv* env, jclass, jlong h) {
