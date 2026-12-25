@@ -34,3 +34,16 @@ Run this on the Galaxy Z Fold with the Bluetooth speaker. Mark each line **Pass*
 
 - **Stretch quality:** the incoming song is time-stretched with Rubber Band's lighter real-time engine. If vocals or hi-hats sound smeared or phasey during a mix, note the songs. A higher-quality engine is a one-line switch, at about 3× the CPU.
 - **Calibration bias:** the tap pad includes the screen's touch delay (typically 20–40 ms). If the beat display feels consistently early or late after calibrating, note which and by roughly how much.
+
+## Plan 3: downbeats and phrases (v0.3.0)
+
+After installing v0.3.0, open the app and start an analysis (now, or overnight while charging). The library progress drops below n/n after the upgrade: those are the songs with a tempo that need their downbeats found.
+
+| # | Check | Pass? | Notes |
+|---|-------|-------|-------|
+| 1 | Two dance tracks with clear 8-bar intros: the incoming song's "one" lands on the outgoing song's "one", and its intro phrase starts with an outgoing phrase (the mix ends where the outgoing song would start a new 8 bars). | | |
+| 2 | A track that starts with a pickup (a beat or two before the first "one") still lands its "one" correctly. | | |
+| 3 | Now playing shows "Beat 1/4 … 4/4". After calibration, "Beat 1/4" matches the "one" you hear. | | |
+| 4 | A waltz or free-time song shows "Beat —" and still mixes or fades exactly as in Plan 2. | | |
+| 5 | The upgrade re-analyses only the songs with a tempo, overnight, and progress reaches n/n. Library, playlists and earlier analysis are kept. | | |
+| 6 | Tell me roughly what share of your dance tracks show a beat number vs "Beat —". If many clear four-on-the-floor tracks show "—", the confidence threshold is too strict and I'll retune it. | | |

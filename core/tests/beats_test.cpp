@@ -45,6 +45,7 @@ TEST(BeatGrid, silenceHasNoTempo) {
   const auto g = gridOf(silence(30, kRate));
   EXPECT_EQ(g.bpm, 0);
   EXPECT_EQ(g.steadiness, 0);
+  EXPECT_EQ(g.downbeatPhase, -1);
 }
 
 TEST(BeatGrid, shortTrackHasNoTempo) {
@@ -57,6 +58,7 @@ TEST(BeatGrid, noiseHasNoSteadyBeat) {
   for (auto& v : n) { x = x * 1664525u + 1013904223u; v = 0.2f * (static_cast<float>(x >> 8) / 8388608.0f - 1.0f); }
   EXPECT_LT(gridOf(n).steadiness, nd::kMinSteadiness);
   EXPECT_EQ(gridOf(n).bpm, 0);  // shown as "—", not a made-up tempo
+  EXPECT_EQ(gridOf(n).downbeatPhase, -1);
 }
 
 // Syllable-like bursts at random lengths and gaps (a podcast / spoken word): no tempo.
@@ -98,4 +100,45 @@ TEST(BeatGrid, beatUnderNoiseKeepsTempo) {
   uint32_t x = 4242;
   for (auto& v : c) { x = x * 1664525u + 1013904223u; v += 0.1f * (static_cast<float>(x >> 8) / 8388608.0f - 1.0f); }
   EXPECT_NEAR(gridOf(c).bpm, 120, 0.5);
+}
+
+// ---- downbeats ----
+TEST(BeatGrid, chordChangesMarkTheOne) {
+  const auto g = gridOf(barMusic(120, 0.25, 60, kRate, 4, 0));
+  EXPECT_EQ(g.downbeatPhase, 0);
+  EXPECT_GE(g.downbeatConfidence, nd::kMinDownbeatConfidence);
+}
+
+TEST(BeatGrid, pickupGivesPhase3) {
+  EXPECT_EQ(gridOf(barMusic(120, 0.25, 60, kRate, 4, 3)).downbeatPhase, 3);
+}
+
+TEST(BeatGrid, twoBeatHarmonyIsNotConfident) {  // two chords alternating every 2 beats: either could be the "one"
+  EXPECT_EQ(gridOf(barMusic(120, 0.25, 60, kRate, 2, 0, 2)).downbeatPhase, -1);
+}
+
+TEST(BeatGrid, waltzIsNotConfident) {
+  EXPECT_EQ(gridOf(barMusic(120, 0.25, 60, kRate, 3, 0)).downbeatPhase, -1);
+}
+
+TEST(BeatGrid, plainClicksAreNotConfident) {
+  EXPECT_EQ(gridOf(clickTrack(evenBeats(120, 0.25, 60), 60, kRate)).downbeatPhase, -1);
+}
+
+// Review fix: confidence must hold across tempos and bar positions, not just at 120 BPM.
+TEST(BeatGrid, downbeatAcrossTempos) {
+  for (double bpm : {100.0, 108.0, 118.0, 124.0, 128.0, 135.0, 150.0})
+    for (int start = 0; start < 4; ++start) {
+      const auto g = gridOf(barMusic(bpm, 0.25, 60, kRate, 4, start));
+      EXPECT_EQ(g.downbeatPhase, start) << bpm << " BPM, start " << start << ", confidence " << g.downbeatConfidence;
+    }
+}
+
+TEST(BeatGrid, ambiguousStaysUnsureAcrossTempos) {
+  for (double bpm : {100.0, 118.0, 128.0, 150.0}) {
+    // two chords alternating every 2 beats: either change could be the "one"
+    EXPECT_EQ(gridOf(barMusic(bpm, 0.25, 60, kRate, 2, 0, 2)).downbeatPhase, -1) << bpm << " BPM, 2-beat";
+    EXPECT_EQ(gridOf(barMusic(bpm, 0.25, 60, kRate, 3, 0)).downbeatPhase, -1) << bpm << " BPM, waltz";
+    EXPECT_EQ(gridOf(clickTrack(evenBeats(bpm, 0.25, 60), 60, kRate)).downbeatPhase, -1) << bpm << " BPM, clicks";
+  }
 }

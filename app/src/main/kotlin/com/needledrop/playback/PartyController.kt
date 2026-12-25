@@ -36,6 +36,9 @@ class NowPlayingMusic(
     val keyMinor: Boolean,
     val chords: List<Chord>,
     val waveform: FloatArray,
+    val firstBeatSec: Double = 0.0,
+    /** Grid beat index (mod 4) of the bar's "one"; null or -1 = not known. */
+    val downbeatPhase: Int? = null,
 )
 
 data class PartyUiState(
@@ -197,7 +200,7 @@ class PartyController(
             musicFor = id
             music = library.musicFor(id)?.takeUnless { it.failed }?.let {
                 NowPlayingMusic(id, it.bpm.takeIf { b -> b > 0 }, it.keyTonic.takeIf { k -> k in 0..11 }, it.keyMinor,
-                    it.chordList(), it.waveformValues())
+                    it.chordList(), it.waveformValues(), it.firstBeatSec.coerceAtLeast(0.0), it.downbeatPhase)
             }
         }
         return music

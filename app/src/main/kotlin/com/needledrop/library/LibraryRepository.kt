@@ -189,7 +189,10 @@ class LibraryRepository(
     suspend fun analyzeFullNow(trackId: Long): MusicAnalysisEntity? {
         val t = dao.track(trackId) ?: return null
         val fd = files.openFd(t.uri) ?: return null  // unreadable right now: don't mark failed
-        val row = fullAnalyzer(fd, t.ext)?.let { MusicAnalysisEntity.from(trackId, it) } ?: MusicAnalysisEntity(trackId, failed = true)
+        val row = fullAnalyzer(fd, t.ext)?.let { MusicAnalysisEntity.from(trackId, it) }
+            // A failed downbeat top-up keeps the earlier tempo, key and chords: mark the downbeat unknown instead.
+            ?: dao.music(trackId)?.takeUnless { it.failed }?.copy(downbeatPhase = -1, downbeatConfidence = 0.0)
+            ?: MusicAnalysisEntity(trackId, failed = true)
         dao.upsertMusic(row)
         return row.takeUnless { it.failed }
     }

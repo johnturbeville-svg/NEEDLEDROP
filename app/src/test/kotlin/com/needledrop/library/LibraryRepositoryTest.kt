@@ -47,7 +47,7 @@ class LibraryRepositoryTest {
     private var now = 1_000_000L
     private val analysis = FastAnalysis(-9.0, -0.5, Edges(200.0, 0.5, 195.0, 185.0, coldEnding = false))
     private var analyzerCalls = 0
-    private var full: FullAnalysis? = FullAnalysis(124.0, 0.25, 0.9, 9, true,
+    private var full: FullAnalysis? = FullAnalysis(124.0, 0.25, 0.9, 1, 0.8, 9, true,
         listOf(Chord(0.0, 9, true), Chord(2.5, 5, false)), FloatArray(400) { it / 400f })
     private lateinit var repo: LibraryRepository
 
@@ -336,9 +336,43 @@ class LibraryRepositoryTest {
     fun noTempoOrKeyFoundStaysNull() = runTest {
         val id = oneTrack()
         repo.analyzeNow(id)
-        full = FullAnalysis(0.0, 0.0, 0.0, -1, false, emptyList(), FloatArray(400))
+        full = FullAnalysis(0.0, 0.0, 0.0, -1, 0.0, -1, false, emptyList(), FloatArray(400))
         repo.analyzeFullNow(id)
         repo.tracks().first().single().let { assertNull(it.bpm); assertNull(it.keyTonic) }
+    }
+
+    @Test
+    fun downbeatTopUpRunsOnceForTempoSongs() = runTest {
+        repo.addSource(SRC, SourceKind.FOLDER, "Music")
+        add("a.mp3", "fp-a"); add("b.mp3", "fp-b"); add("c.mp3", "fp-c")
+        repo.rescan()
+        val (a, b, c) = repo.tracks().first().map { it.id }.sorted()
+        listOf(a, b, c).forEach { repo.analyzeNow(it) }
+        val dao = db.dao()
+        dao.upsertMusic(MusicAnalysisEntity(a, failed = false, bpm = 124.0))  // v2 row: tempo, no downbeat yet
+        dao.upsertMusic(MusicAnalysisEntity(b, failed = false, bpm = 0.0))    // v2 row: no tempo, nothing to find
+        dao.upsertMusic(MusicAnalysisEntity(c, failed = true))
+        assertEquals(listOf(a), repo.pendingFullAnalysis(10))
+        assertEquals(2 to 3, repo.fullAnalysisProgress().first())
+        repo.analyzeFullNow(a)
+        assertTrue(repo.pendingFullAnalysis(10).isEmpty())
+        assertEquals(3 to 3, repo.fullAnalysisProgress().first())
+        assertEquals(1, repo.musicFor(a)!!.downbeatPhase)
+    }
+
+    @Test
+    fun failedTopUpKeepsEarlierAnalysis() = runTest {
+        val id = oneTrack()
+        repo.analyzeNow(id)
+        db.dao().upsertMusic(MusicAnalysisEntity(id, failed = false, bpm = 124.0, keyTonic = 9, keyMinor = true))
+        full = null  // the re-run fails (e.g. the card dropped mid-read)
+        repo.analyzeFullNow(id)
+        val m = repo.musicFor(id)!!
+        assertFalse(m.failed)
+        assertEquals(124.0, m.bpm, 0.0)
+        assertEquals(9, m.keyTonic)
+        assertEquals(-1, m.downbeatPhase)
+        assertTrue(repo.pendingFullAnalysis(10).isEmpty())
     }
 
     @Test

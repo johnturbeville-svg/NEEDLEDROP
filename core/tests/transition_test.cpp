@@ -163,3 +163,81 @@ TEST(Beatmix, notEnoughRoomUses16ThenFades) {
   EXPECT_EQ(nd::planTransition(timed(cold(6), 120, 0.0), timed(cold(240), 120, 0.0), true).kind,
             nd::TransitionKind::Cold);
 }
+
+// ---- downbeats and phrases (Plan 3) ----
+namespace {
+nd::TrackTiming phased(nd::TrackTiming t, int phase) {
+  t.grid.downbeatPhase = phase;
+  return t;
+}
+bool onGrid(double t, double origin, double period) {
+  const double k = (t - origin) / period;
+  return k > -1e-9 && std::fabs(k - std::round(k)) < 1e-6;
+}
+}  // namespace
+
+TEST(Downbeats, outgoingPhaseMovesMixEnd) {
+  const auto p = nd::planTransition(phased(timed(cold(205), 120, 0.1), 1), timed(cold(240), 120, 0.0), true);
+  ASSERT_EQ(p.kind, nd::TransitionKind::Beatmix);
+  EXPECT_TRUE(onGrid(p.startNextAtSec + p.mixBeats * 0.5, 0.1 + 0.5, 2.0));  // ends on a bar of its true "one"
+}
+
+TEST(Downbeats, incomingEntersOnItsOne) {
+  const auto p = nd::planTransition(timed(cold(205), 120, 0.0), phased(timed(cold(240, 0.0), 120, 0.2), 2), true);
+  ASSERT_EQ(p.kind, nd::TransitionKind::Beatmix);
+  EXPECT_NEAR(p.nextStartOffsetSec, 0.2 + 2 * 0.5, 1e-9);
+}
+
+TEST(Downbeats, incomingNeverSkipsItsIntro) {  // guard: the first "one" after the silence, never a later phrase line
+  const auto p = nd::planTransition(timed(cold(205), 120, 0.0), phased(timed(cold(240, 1.0), 120, 0.2), 0), true);
+  ASSERT_EQ(p.kind, nd::TransitionKind::Beatmix);
+  EXPECT_NEAR(p.nextStartOffsetSec, 2.2, 1e-9);
+}
+
+TEST(Downbeats, outgoingEndsOnPhraseWithinOnePhrase) {
+  // grid from 0, phase 0: bar-line end 204 s (beat 408), phrase lines every 16 s -> mix ends at 192 (beat 384)
+  const auto p = nd::planTransition(phased(timed(cold(205), 120, 0.0), 0), phased(timed(cold(240), 120, 0.0), 0), true);
+  ASSERT_EQ(p.kind, nd::TransitionKind::Beatmix);
+  EXPECT_EQ(p.mixBeats, 32);
+  EXPECT_NEAR(p.startNextAtSec + 32 * 0.5, 192.0, 1e-9);
+  EXPECT_TRUE(onGrid(p.startNextAtSec, 0.0, 16.0));  // a 32-beat mix ending on a phrase also starts on one
+}
+
+TEST(Downbeats, phraseNeverShortensMix) {
+  // bar-line end 12 s leaves room for 16 beats; the only phrase line before it (0 s) leaves none: keep the bar end
+  const auto p = nd::planTransition(phased(timed(cold(12), 120, 0.0), 0), phased(timed(cold(240), 120, 0.0), 0), true);
+  ASSERT_EQ(p.kind, nd::TransitionKind::Beatmix);
+  EXPECT_EQ(p.mixBeats, 16);
+  EXPECT_NEAR(p.startNextAtSec + 16 * 0.5, 12.0, 1e-9);
+}
+
+TEST(Downbeats, oneSideUnsureKeepsPlan2Alignment) {  // guard: the unsure side keeps Plan 2's placement
+  const auto plan2 = nd::planTransition(timed(fade(200, 210), 124, 0.3), timed(cold(240, 2.0), 126, 0.5), true);
+  const auto outSure = nd::planTransition(phased(timed(fade(200, 210), 124, 0.3), 1), timed(cold(240, 2.0), 126, 0.5), true);
+  ASSERT_EQ(outSure.kind, nd::TransitionKind::Beatmix);
+  EXPECT_NEAR(outSure.nextStartOffsetSec, plan2.nextStartOffsetSec, 1e-9);
+  const auto inSure = nd::planTransition(timed(fade(200, 210), 124, 0.3), phased(timed(cold(240, 2.0), 126, 0.5), 1), true);
+  ASSERT_EQ(inSure.kind, nd::TransitionKind::Beatmix);
+  EXPECT_NEAR(inSure.startNextAtSec, plan2.startNextAtSec, 1e-9);
+}
+
+TEST(Downbeats, foldedPairAlignsDownbeats) {
+  const double inOwnBeat = 60.0 / 70;
+  const auto p = nd::planTransition(phased(timed(cold(205), 140, 0.0), 0), phased(timed(cold(240), 70, 0.3), 1), true);
+  ASSERT_EQ(p.kind, nd::TransitionKind::Beatmix);
+  EXPECT_TRUE(onGrid(p.nextStartOffsetSec, 0.3 + inOwnBeat, 4 * inOwnBeat));
+  EXPECT_NEAR(p.incomingBeatSec, 60.0 / 140, 1e-9);  // still mixed beat-for-beat at the folded tempo
+}
+
+TEST(Downbeats, phrasesOnlyWhenBothSure) {  // review fix: no phrase to line up with -> don't cut the outgoing song
+  const auto p = nd::planTransition(phased(timed(cold(205), 120, 0.0), 0), timed(cold(240), 120, 0.0), true);
+  ASSERT_EQ(p.kind, nd::TransitionKind::Beatmix);
+  EXPECT_NEAR(p.startNextAtSec + 32 * 0.5, 204.0, 1e-9);  // last bar line before the outro
+}
+
+TEST(Downbeats, phrasesCountFromFirstOneAfterSilence) {  // review fix: the grid is extrapolated into the silence
+  // grid from 0 but music from 2 s: phrases at 2 + 16k -> the mix ends at 194, not 192
+  const auto p = nd::planTransition(phased(timed(cold(205, 2.0), 120, 0.0), 0), phased(timed(cold(240), 120, 0.0), 0), true);
+  ASSERT_EQ(p.kind, nd::TransitionKind::Beatmix);
+  EXPECT_NEAR(p.startNextAtSec + 32 * 0.5, 194.0, 1e-9);
+}

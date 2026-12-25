@@ -3,6 +3,7 @@ package com.needledrop.library
 import androidx.room.testing.MigrationTestHelper
 import androidx.test.platform.app.InstrumentationRegistry
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -31,5 +32,31 @@ class LibraryMigrationTest {
         db.query("SELECT title FROM tracks WHERE id = 7").use { it.moveToFirst(); assertEquals("Saturday", it.getString(0)) }
         db.query("SELECT integratedLufs FROM analysis WHERE trackId = 7").use { it.moveToFirst(); assertEquals(-11.5, it.getDouble(0), 0.0) }
         db.query("SELECT COUNT(*) FROM music_analysis").use { it.moveToFirst(); assertEquals(0, it.getInt(0)) }
+    }
+
+    @Test
+    fun v2ToV3KeepsMusicAndQueuesTopUp() {
+        helper.createDatabase("mig3.db", 2).apply {
+            execSQL(
+                "INSERT INTO music_analysis (trackId, failed, bpm, firstBeatSec, steadiness, keyTonic, keyMinor, chords, waveform) " +
+                    "VALUES (7, 0, 124, 0.25, 0.9, 9, 1, '0.0:9:1', X'00FF')",
+            )
+            execSQL(
+                "INSERT INTO music_analysis (trackId, failed, bpm, firstBeatSec, steadiness, keyTonic, keyMinor, chords, waveform) " +
+                    "VALUES (8, 1, 0, 0, 0, -1, 0, '', X'')",
+            )
+            close()
+        }
+        val db = helper.runMigrationsAndValidate("mig3.db", 3, true, MIGRATION_2_3)
+        db.query("SELECT bpm, firstBeatSec, keyTonic, chords, downbeatPhase, downbeatConfidence FROM music_analysis WHERE trackId = 7").use {
+            it.moveToFirst()
+            assertEquals(124.0, it.getDouble(0), 0.0)
+            assertEquals(0.25, it.getDouble(1), 0.0)
+            assertEquals(9, it.getInt(2))
+            assertEquals("0.0:9:1", it.getString(3))
+            assertTrue(it.isNull(4))
+            assertTrue(it.isNull(5))
+        }
+        db.query("SELECT downbeatPhase FROM music_analysis WHERE trackId = 8").use { it.moveToFirst(); assertTrue(it.isNull(0)) }
     }
 }

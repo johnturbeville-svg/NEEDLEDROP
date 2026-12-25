@@ -42,9 +42,18 @@ object PartyUiLogic {
     /** "Key A minor / 8A   BPM 124   Chord ≈ Am" (dashes for anything not analysed yet). */
     fun musicInfo(m: NowPlayingMusic?, positionSec: Double): String {
         val chord = m?.let { chordAt(it.chords, positionSec) }
+        val beat = m?.let { beatInBar(it.bpm, it.firstBeatSec, it.downbeatPhase, positionSec) }
         return "Key ${MusicNotation.keyLabel(m?.keyTonic, m?.keyMinor == true)}   " +
             "BPM ${MusicNotation.bpmLabel(m?.bpm)}   " +
+            "Beat ${beat?.let { "$it/4" } ?: MusicNotation.NONE}   " +
             "Chord ${chord?.let { MusicNotation.chordLabel(it.root, it.minor) } ?: "≈ ${MusicNotation.NONE}"}"
+    }
+
+    /** Beat within the bar (1..4) at [positionSec] of the song's own time; null when there's no confident downbeat. */
+    fun beatInBar(bpm: Double?, firstBeatSec: Double, downbeatPhase: Int?, positionSec: Double): Int? {
+        if (bpm == null || bpm <= 0 || downbeatPhase == null || downbeatPhase !in 0..3 || positionSec < firstBeatSec) return null
+        val index = kotlin.math.floor((positionSec - firstBeatSec) / (60.0 / bpm)).toLong()
+        return (((index - downbeatPhase) % 4 + 4) % 4).toInt() + 1
     }
 
     fun volumeLabel(v: VolumeSettings): String =

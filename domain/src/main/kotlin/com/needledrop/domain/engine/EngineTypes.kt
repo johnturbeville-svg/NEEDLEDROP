@@ -12,6 +12,8 @@ data class Edges(
     val steadiness: Double = 0.0,
     /** False until the full analysis pass found a tempo: the engine then never beatmixes this song. */
     val hasGrid: Boolean = false,
+    /** Grid beat index (mod 4) of the bar's "one"; -1 = not confident or not analysed. */
+    val downbeatPhase: Int = -1,
 ) {
     init {
         listOf(durationSec, leadingSilenceSec, endOfAudioSec, fadeStartSec, bpm, firstBeatSec, steadiness).forEach {
@@ -19,9 +21,9 @@ data class Edges(
         }
     }
 
-    /** Layout: [fromArray]'s five values, then bpm, firstBeat, steadiness, hasGrid(1/0). */
+    /** Layout: [fromArray]'s five values, then bpm, firstBeat, steadiness, hasGrid(1/0), downbeatPhase. */
     fun toArray() = doubleArrayOf(durationSec, leadingSilenceSec, endOfAudioSec, fadeStartSec, if (coldEnding) 1.0 else 0.0,
-        bpm, firstBeatSec, steadiness, if (hasGrid) 1.0 else 0.0)
+        bpm, firstBeatSec, steadiness, if (hasGrid) 1.0 else 0.0, downbeatPhase.toDouble())
 
     companion object {
         /** Layout: duration, leadingSilence, endOfAudio, fadeStart, cold(1)/fade(0). No grid. */
@@ -44,6 +46,9 @@ class FullAnalysis(
     val bpm: Double,
     val firstBeatSec: Double,
     val steadiness: Double,
+    /** Grid beat index (mod 4) of the bar's "one"; -1 = not confident. */
+    val downbeatPhase: Int,
+    val downbeatConfidence: Double,
     val keyTonic: Int,
     val keyMinor: Boolean,
     val chords: List<Chord>,
@@ -52,14 +57,17 @@ class FullAnalysis(
     companion object {
         const val WAVEFORM_POINTS = 400
 
-        /** Layout: bpm, firstBeat, steadiness, tonic, minor, keyConfidence, nChords, (start, root, minor) x n, 400 waveform values. */
+        /**
+         * Layout: bpm, firstBeat, steadiness, downbeatPhase, downbeatConfidence, tonic, minor, keyConfidence, nChords,
+         * (start, root, minor) x n, 400 waveform values.
+         */
         fun fromArray(a: DoubleArray): FullAnalysis? {
-            if (a.size < 7) return null
-            val n = a[6].toInt()
-            if (n < 0 || a.size != 7 + 3 * n + WAVEFORM_POINTS) return null
-            val chords = List(n) { i -> Chord(a[7 + 3 * i], a[8 + 3 * i].toInt(), a[9 + 3 * i] != 0.0) }
-            val wave = FloatArray(WAVEFORM_POINTS) { a[7 + 3 * n + it].toFloat() }
-            return FullAnalysis(a[0], a[1], a[2], a[3].toInt(), a[4] != 0.0, chords, wave)
+            if (a.size < 9) return null
+            val n = a[8].toInt()
+            if (n < 0 || a.size != 9 + 3 * n + WAVEFORM_POINTS) return null
+            val chords = List(n) { i -> Chord(a[9 + 3 * i], a[10 + 3 * i].toInt(), a[11 + 3 * i] != 0.0) }
+            val wave = FloatArray(WAVEFORM_POINTS) { a[9 + 3 * n + it].toFloat() }
+            return FullAnalysis(a[0], a[1], a[2], a[3].toInt(), a[4], a[5].toInt(), a[6] != 0.0, chords, wave)
         }
     }
 }

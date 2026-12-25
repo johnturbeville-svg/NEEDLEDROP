@@ -37,8 +37,8 @@ nd::TrackTiming timing(JNIEnv* env, jdoubleArray a) {
   nd::TrackTiming t;
   const jsize n = env->GetArrayLength(a);
   if (n < 5) return t;
-  double v[9] = {};
-  env->GetDoubleArrayRegion(a, 0, n >= 9 ? 9 : 5, v);
+  double v[10] = {};
+  env->GetDoubleArrayRegion(a, 0, n >= 10 ? 10 : n >= 9 ? 9 : 5, v);
   t.edges.durationSec = v[0];
   t.edges.leadingSilenceSec = v[1];
   t.edges.endOfAudioSec = v[2];
@@ -48,6 +48,8 @@ nd::TrackTiming timing(JNIEnv* env, jdoubleArray a) {
   t.grid.firstBeatSec = v[6];
   t.grid.steadiness = v[7];
   t.hasGrid = n >= 9 && v[8] != 0.0 && v[5] > 0.0;
+  const int phase = n >= 10 ? static_cast<int>(v[9]) : -1;
+  t.grid.downbeatPhase = t.hasGrid && phase >= 0 && phase <= 3 ? phase : -1;
   return t;
 }
 
@@ -164,6 +166,7 @@ JNIEXPORT jdoubleArray JNICALL FN(nativeAnalyzeFull)(JNIEnv* env, jclass, jint f
   if (!a) return nullptr;
   // Layout documented in domain FullAnalysis.fromArray.
   std::vector<double> v = {a->grid.bpm,  a->grid.firstBeatSec,  a->grid.steadiness,
+                           static_cast<double>(a->grid.downbeatPhase), a->grid.downbeatConfidence,
                            static_cast<double>(a->key.tonic), a->key.minor ? 1.0 : 0.0, a->key.confidence,
                            static_cast<double>(a->chords.size())};
   for (const auto& c : a->chords) {

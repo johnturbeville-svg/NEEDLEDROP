@@ -58,11 +58,26 @@ class PartyUiLogicTest {
         assertEquals(DndAction.Toggle, PartyUiLogic.dndAction(hasAccess = false, currentlyOn = true))
     }
 
-    @Test fun musicInfoBeforeFullAnalysis() = assertEquals("Key —   BPM —   Chord ≈ —", PartyUiLogic.musicInfo(null, 10.0))
+    @Test fun musicInfoBeforeFullAnalysis() = assertEquals("Key —   BPM —   Beat —   Chord ≈ —", PartyUiLogic.musicInfo(null, 10.0))
 
     @Test fun musicInfoFollowsPosition() {
         val m = NowPlayingMusic(1, 124.3, 9, true, listOf(Chord(0.0, 9, true), Chord(4.0, 5, false)), FloatArray(0))
-        assertEquals("Key A minor / 8A   BPM 124   Chord ≈ Am", PartyUiLogic.musicInfo(m, 1.0))
-        assertEquals("Key A minor / 8A   BPM 124   Chord ≈ F", PartyUiLogic.musicInfo(m, 4.5))
+        assertEquals("Key A minor / 8A   BPM 124   Beat —   Chord ≈ Am", PartyUiLogic.musicInfo(m, 1.0))
+        assertEquals("Key A minor / 8A   BPM 124   Beat —   Chord ≈ F", PartyUiLogic.musicInfo(m, 4.5))
+    }
+
+    @Test fun beatInBar() {
+        assertEquals(1, PartyUiLogic.beatInBar(120.0, 0.25, 1, 0.75))
+        assertEquals(2, PartyUiLogic.beatInBar(120.0, 0.25, 1, 1.25))
+        assertEquals(4, PartyUiLogic.beatInBar(120.0, 0.25, 1, 0.25))
+        assertNull(PartyUiLogic.beatInBar(120.0, 0.25, 1, 0.1))
+        assertNull(PartyUiLogic.beatInBar(120.0, 0.25, -1, 1.0))
+        assertNull(PartyUiLogic.beatInBar(120.0, 0.25, null, 1.0))
+        assertNull(PartyUiLogic.beatInBar(null, 0.25, 1, 1.0))
+    }
+
+    @Test fun musicInfoShowsBeat() {
+        val m = NowPlayingMusic(1, 120.0, 9, true, listOf(Chord(0.0, 9, true)), FloatArray(0), firstBeatSec = 0.25, downbeatPhase = 1)
+        assertEquals("Key A minor / 8A   BPM 120   Beat 3/4   Chord ≈ Am", PartyUiLogic.musicInfo(m, 1.8))
     }
 }
