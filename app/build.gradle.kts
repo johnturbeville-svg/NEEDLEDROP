@@ -10,6 +10,11 @@ android {
     compileSdk = libs.versions.compileSdk.get().toInt()
     ndkVersion = "28.2.13676358"
 
+    signingConfigs {
+        // With app/debug.keystore committed, every machine signs debug builds alike, so they install over each other.
+        getByName("debug") { file("debug.keystore").takeIf { it.exists() }?.let { storeFile = it } }
+    }
+
     defaultConfig {
         applicationId = "com.needledrop"
         minSdk = libs.versions.minSdk.get().toInt()
