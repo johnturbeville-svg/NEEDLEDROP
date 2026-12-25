@@ -50,6 +50,7 @@ struct Engine::Impl final : DjHost {
   std::atomic<float> masterGain{1.0f};
   std::atomic<double> position{0.0};
   std::atomic<double> nextTransition{-1.0};
+  std::atomic<bool> mixing{false};  // an outgoing song is still audible (beatmix or fade-out)
 
   // control-side mirror of what is playing (for planning and nextTransitionAtSec)
   TrackTiming ctrlCurTiming;
@@ -459,6 +460,9 @@ struct Engine::Impl final : DjHost {
       done += n;
     }
     position.store(cur ? cur->positionSec() : 0.0);
+    bool fading = mixOut != nullptr;
+    for (const auto& f : fades) fading = fading || f.v != nullptr;
+    mixing.store(fading);
     if (cur && next) nextTransition.store(planFor(*cur, *next).startNextAtSec);
   }
 
@@ -543,15 +547,15 @@ TrackTiming noGrid(const EdgeAnalysis& e) {
 }
 }  // namespace
 
-void Engine::playNow(std::unique_ptr<Decoder> d, double gainDb, const EdgeAnalysis& e, int64_t token) {
-  playNow(std::move(d), gainDb, noGrid(e), token);
+void Engine::playNow(std::unique_ptr<Decoder> d, double gainDb, const EdgeAnalysis& e, int64_t token, double startSec) {
+  playNow(std::move(d), gainDb, noGrid(e), token, startSec);
 }
 
 void Engine::setNext(std::unique_ptr<Decoder> d, double gainDb, const EdgeAnalysis& e, int64_t token) {
   setNext(std::move(d), gainDb, noGrid(e), token);
 }
 
-void Engine::playNow(std::unique_ptr<Decoder> d, double gainDb, const TrackTiming& t, int64_t token) {
+void Engine::playNow(std::unique_ptr<Decoder> d, double gainDb, const TrackTiming& t, int64_t token, double startSec) {
   impl_->collectGarbage();
   if (!d) {
     impl_->ctrlEvent(EngineEvent::TrackFailed, token);
@@ -563,7 +567,8 @@ void Engine::playNow(std::unique_ptr<Decoder> d, double gainDb, const TrackTimin
   impl_->ctrlNextToken = -1;
   impl_->ctrlNextKind = -1;
   impl_->nextTransition.store(-1.0);
-  impl_->send({Command::PlayNow, impl_->makeVoice(std::move(d), gainDb, t, token, t.edges.leadingSilenceSec)});
+  const double start = startSec >= 0 ? startSec : t.edges.leadingSilenceSec;
+  impl_->send({Command::PlayNow, impl_->makeVoice(std::move(d), gainDb, t, token, start)});
 }
 
 void Engine::setNext(std::unique_ptr<Decoder> d, double gainDb, const TrackTiming& t, int64_t token) {
@@ -620,6 +625,7 @@ void Engine::cancelLastCallFade() {
 }
 double Engine::positionSec() const { return impl_->position.load(); }
 double Engine::nextTransitionAtSec() const { return impl_->nextTransition.load(); }
+bool Engine::mixing() const { return impl_->mixing.load(); }
 
 namespace {
 constexpr double kClickHz = 1000.0;

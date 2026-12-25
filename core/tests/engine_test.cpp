@@ -537,3 +537,23 @@ TEST(EngineTest, recordingDropsWhenNotDrained) {
   EXPECT_GT(rmsDb(out, 5.0, 0.5), -20.0);  // playback unaffected
   e.stopRecording();
 }
+
+TEST(EngineTest, mixingWhileTheOutgoingSongIsAudible) {
+  nd::Engine e(kRate, false);
+  e.playNow(dec(sine(440, -12, 10, kRate)), 0, cold(10), 1);
+  e.setNext(dec(sine(440, -12, 10, kRate)), 0, cold(10), 2);
+  renderSec(e, 1.0);
+  EXPECT_FALSE(e.mixing());
+  e.skip();  // 1.5 s fade-out of song 1 under song 2
+  renderSec(e, 0.5);
+  EXPECT_TRUE(e.mixing());
+  renderSec(e, 1.5);
+  EXPECT_FALSE(e.mixing());
+}
+
+TEST(EngineTest, playNowStartsWhereToldAndKeepsTheEdges) {  // a seek: the edges still plan the next mix
+  nd::Engine e(kRate, false);
+  e.playNow(dec(sine(440, -12, 10, kRate)), 0, cold(10), 1, 5.0);
+  renderSec(e, 0.5);
+  EXPECT_NEAR(e.positionSec(), 5.5, 0.05);
+}

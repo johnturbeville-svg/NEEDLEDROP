@@ -16,6 +16,7 @@ class LibraryTrackAccess(private val repo: LibraryRepository, private val files:
     override suspend fun analyzeNow(trackId: Long) = repo.analyzeNow(trackId)
     override suspend fun musicFor(trackId: Long) = repo.musicFor(trackId)
     override suspend fun openFd(track: Track) = files.openFd(track.uri)
+    override fun closeFd(fd: Int) = android.os.ParcelFileDescriptor.adoptFd(fd).close()
     override suspend fun extOf(trackId: Long) = repo.extOf(trackId)
     override suspend fun unreachableTracksWith(track: Track) = repo.unreachableTracksWith(track.id)
     override suspend fun overrideFor(trackId: Long) = repo.overrideFor(trackId)
@@ -51,6 +52,11 @@ class PrefsSettingsStore(context: Context) : SettingsStore {
         get() = prefs.getInt("minSongSec", AutoPick.DEFAULT_MIN_SONG_SEC).takeIf { it in AutoPick.MIN_SONG_CHOICES }
             ?: AutoPick.DEFAULT_MIN_SONG_SEC
         set(v) = prefs.edit().putInt("minSongSec", v).apply()
+
+    /** The [com.needledrop.library.LibraryRepository.ANALYZER_VERSION] failed songs were last retried for. */
+    var analyzerVersion: Int
+        get() = prefs.getInt("analyzerVersion", 0)
+        set(v) = prefs.edit().putInt("analyzerVersion", v).apply()
 
     var onboarded: Boolean
         get() = prefs.getBoolean("onboarded", false)

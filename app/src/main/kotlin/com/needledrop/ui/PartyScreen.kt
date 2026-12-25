@@ -58,6 +58,7 @@ fun PartyScreen(
     onLastCall: (() -> Unit)? = null,
     daylight: Boolean = false,
     onDaylight: (() -> Unit)? = null,
+    onSeek: (Double) -> Unit = {},
 ) {
     Column(modifier.fillMaxSize().padding(20.dp), horizontalAlignment = Alignment.CenterHorizontally) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
@@ -78,6 +79,8 @@ fun PartyScreen(
             s.notice?.let { Text(it, Modifier.padding(top = 8.dp), style = MaterialTheme.typography.bodyLarge, textAlign = TextAlign.Center) }
             Spacer(Modifier.height(16.dp))
             Button(onClick = onStart) { Text("Start the party") }
+            Text("Shuffles your whole library. Play order has more choices.", Modifier.padding(top = 8.dp),
+                style = MaterialTheme.typography.bodySmall, textAlign = TextAlign.Center)
         } else {
             val t = s.current
             CoverArt(t, 160.dp, loadArt)
@@ -85,10 +88,10 @@ fun PartyScreen(
             Text(t.title, style = MaterialTheme.typography.headlineMedium, textAlign = TextAlign.Center, maxLines = 2, overflow = TextOverflow.Ellipsis)
             Text(t.artist, style = MaterialTheme.typography.titleMedium)
             Text(listOfNotNull(t.album, t.year?.toString()).joinToString(" · "), style = MaterialTheme.typography.bodyMedium)
-            s.music?.waveform?.takeIf { it.isNotEmpty() }?.let { peaks ->
+            s.durationSec?.let { dur ->
                 Spacer(Modifier.height(12.dp))
-                val dur = t.durationMs / 1000.0
-                Waveform(peaks, if (dur > 0) (s.displayPositionSec / dur).toFloat() else 0f)
+                val peaks = s.music?.takeIf { it.trackId == t.id }?.waveform ?: FloatArray(0)
+                SeekWave(peaks, s.displayPositionSec, dur, s.seekable, onSeek)
             }
             Spacer(Modifier.height(12.dp))
             Text(PartyUiLogic.musicInfo(s.music?.takeIf { it.trackId == t.id }, s.displayPositionSec), style = MaterialTheme.typography.bodyMedium)

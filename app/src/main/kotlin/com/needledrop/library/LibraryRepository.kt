@@ -219,6 +219,15 @@ class LibraryRepository(
 
     /** Songs the fast pass opened but could not decode. */
     fun analysisFailures(): Flow<Int> = dao.failedCount()
+
+    /**
+     * After an update that changed the decoders ([storedVersion] older than [ANALYZER_VERSION]), forgets which songs
+     * failed analysis so the background passes try them again. True if any were forgotten.
+     */
+    suspend fun retryAfterDecoderUpdate(storedVersion: Int): Boolean {
+        if (storedVersion >= ANALYZER_VERSION) return false
+        return db.withTransaction { dao.deleteFailedAnalysis() + dao.deleteFailedMusic() } > 0
+    }
     fun analysisProgress(): Flow<Pair<Int, Int>> = combine(dao.analyzedCount(), dao.trackCount()) { a, t -> a to t }
 
     suspend fun playlistSummaries(): List<PlaylistSummary> = dao.playlists().map { PlaylistSummary(it.id, it.name, it.readOnly) }
@@ -239,6 +248,8 @@ class LibraryRepository(
     }
 
     companion object {
+        /** Bump when a decoder or analysis change can make a song that failed readable (2: read through the fd). */
+        const val ANALYZER_VERSION = 2
         val SUPPORTED = setOf("mp3", "flac", "ogg", "wav", "m4a", "aac", "opus")
     }
 }

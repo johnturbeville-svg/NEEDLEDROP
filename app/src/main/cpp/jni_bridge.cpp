@@ -81,10 +81,10 @@ JNIEXPORT jboolean JNICALL FN(nativeStart)(JNIEnv*, jclass, jlong h) { return H(
 JNIEXPORT void JNICALL FN(nativeStop)(JNIEnv*, jclass, jlong h) { H(h)->output.stop(); }
 
 JNIEXPORT jboolean JNICALL FN(nativePlayNow)(JNIEnv* env, jclass, jlong h, jint fd, jstring ext, jdouble gainDb,
-                                             jdoubleArray e, jlong token) {
+                                             jdoubleArray e, jlong token, jdouble startSec) {
   auto d = openOwned(fd, str(env, ext));
   const bool ok = d != nullptr;
-  H(h)->engine.playNow(std::move(d), gainDb, timing(env, e), token);
+  H(h)->engine.playNow(std::move(d), gainDb, timing(env, e), token, startSec);
   return ok;
 }
 
@@ -136,6 +136,8 @@ JNIEXPORT jdouble JNICALL FN(nativePositionSec)(JNIEnv*, jclass, jlong h) { retu
 JNIEXPORT jdouble JNICALL FN(nativeNextTransitionAtSec)(JNIEnv*, jclass, jlong h) {
   return H(h)->engine.nextTransitionAtSec();
 }
+
+JNIEXPORT jboolean JNICALL FN(nativeMixing)(JNIEnv*, jclass, jlong h) { return H(h)->engine.mixing(); }
 
 // Returns [type0, token0, type1, token1, ...].
 JNIEXPORT jlongArray JNICALL FN(nativePollEvents)(JNIEnv* env, jclass, jlong h) {

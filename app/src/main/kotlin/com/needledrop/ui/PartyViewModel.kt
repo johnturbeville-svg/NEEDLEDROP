@@ -8,6 +8,7 @@ import com.needledrop.domain.Track
 import com.needledrop.library.ArtLoader
 import com.needledrop.library.AnalysisWorker
 import com.needledrop.library.AndroidDocumentTree
+import com.needledrop.library.LibraryRepository
 import com.needledrop.library.PlaylistSummary
 import com.needledrop.library.SourceEntity
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -38,7 +39,13 @@ class PartyViewModel(app: Application) : AndroidViewModel(app) {
         graph.settings.daylight = _daylight.value
     }
 
-    init { refreshLists() }
+    init {
+        refreshLists()
+        viewModelScope.launch {
+            if (graph.library.retryAfterDecoderUpdate(graph.settings.analyzerVersion)) AnalysisWorker.enqueue(getApplication(), whenCharging = true)
+            graph.settings.analyzerVersion = LibraryRepository.ANALYZER_VERSION
+        }
+    }
 
     private fun refreshLists() = viewModelScope.launch {
         playlists.value = graph.library.playlistSummaries()

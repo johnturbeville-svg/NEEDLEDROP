@@ -461,4 +461,32 @@ class LibraryRepositoryTest {
         assertEquals(0.5f, m.waveformValues()[200], 1f / 255)
         assertEquals(1 to 1, repo.fullAnalysisProgress().first())
     }
+
+    @Test
+    fun failedSongsAreRetriedOnceAfterADecoderUpdate() = runTest {
+        repo.addSource(SRC, SourceKind.FOLDER, "Music")
+        add("a.mp3", "fp-a"); add("b.mp3", "fp-b"); add("c.mp3", "fp-c")
+        repo.rescan()
+        val (a, b, c) = repo.tracks().first().map { it.id }.sorted()
+        val dao = db.dao()
+        dao.upsertAnalysis(AnalysisEntity(a, failed = true))
+        dao.upsertAnalysis(AnalysisEntity(b, failed = true))
+        repo.analyzeNow(c)
+        dao.upsertMusic(MusicAnalysisEntity(a, failed = true))
+        assertTrue(repo.retryAfterDecoderUpdate(0))
+        assertEquals(listOf(a, b), repo.pendingAnalysis(10).sorted())
+        assertNull(dao.music(a))
+        assertNotNull(dao.analysis(c))
+        dao.upsertAnalysis(AnalysisEntity(a, failed = true))  // still unreadable after the retry
+        assertFalse(repo.retryAfterDecoderUpdate(LibraryRepository.ANALYZER_VERSION))
+        assertNotNull(dao.analysis(a))
+    }
+
+    @Test
+    fun noRetryWhenNothingFailed() = runTest {
+        val id = oneTrack()
+        repo.analyzeNow(id)
+        assertFalse(repo.retryAfterDecoderUpdate(0))
+        assertNotNull(db.dao().analysis(id))
+    }
 }
