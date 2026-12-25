@@ -10,3 +10,13 @@ All GPLv3-compatible. Copied unmodified except where noted.
 | speexdsp (xiph) | resample.c + headers | BSD-3-Clause | 7a158783df74efe7c2d1c6ee8363c1e695c71226 |
 
 `speexdsp/include/speex/speexdsp_config_types.h` is written by hand (upstream generates it at configure time).
+
+## qm-dsp (Queen Mary DSP library)
+- Source: https://github.com/c4dm/qm-dsp, tag `qm-vamp-plugins-v1.8.0`, commit 4d2a4a4e0c2dd0ddf07bf9d2a224ded912712714
+- License: GPLv2 or later (COPYING); bundled kissfft is BSD (ext/kissfft/COPYING)
+- Subset vendored: base/{Pitch,Window}, maths/MathUtilities, dsp/{onsets/DetectionFunction, tempotracking/TempoTrackV2, phasevocoder, transforms/FFT, keydetection/GetKeyMode, chromagram, rateconversion/Decimator}, ext/kissfft (kiss_fft, tools/kiss_fftr). Built with `kiss_fft_scalar=double`.
+
+## Rubber Band Library
+- Source: https://github.com/breakfastquay/rubberband, tag `v4.0.0`, commit 1d95888bec3ae0a17c0c4af791810d5a63f6bc35
+- License: GPLv2 or later (COPYING)
+- Vendored: single/ (single-file build: built-in FFT + BQ resampler), src/, rubberband/ headers.

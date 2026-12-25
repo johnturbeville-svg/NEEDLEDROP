@@ -21,6 +21,7 @@ class PartyViewModel(app: Application) : AndroidViewModel(app) {
     val state = party.state
     val tracks: StateFlow<List<Track>> = graph.library.tracks().stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
     val progress: StateFlow<Pair<Int, Int>> = graph.library.analysisProgress().stateIn(viewModelScope, SharingStarted.Eagerly, 0 to 0)
+    val fullProgress: StateFlow<Pair<Int, Int>> = graph.library.fullAnalysisProgress().stateIn(viewModelScope, SharingStarted.Eagerly, 0 to 0)
     val playlists = MutableStateFlow<List<PlaylistSummary>>(emptyList())
     val sources = MutableStateFlow<List<SourceEntity>>(emptyList())
     val scanning = MutableStateFlow(false)

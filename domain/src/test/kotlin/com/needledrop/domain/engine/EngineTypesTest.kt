@@ -37,4 +37,26 @@ class EngineTypesTest {
         assertEquals(-0.3, a.truePeakDbtp)
         assertEquals(Edges(200.0, 1.5, 195.0, 180.0, coldEnding = false), a.edges)
     }
+
+    @Test
+    fun fullAnalysisRoundTrip() {
+        val wave = DoubleArray(400) { it / 400.0 }
+        val a = doubleArrayOf(124.0, 0.25, 0.9, 9.0, 1.0, 0.8, 2.0, 0.0, 9.0, 1.0, 2.0, 5.0, 0.0) + wave
+        val f = FullAnalysis.fromArray(a)!!
+        assertEquals(124.0, f.bpm, 0.0)
+        assertEquals(0.25, f.firstBeatSec, 0.0)
+        assertEquals(0.9, f.steadiness, 0.0)
+        assertEquals(9, f.keyTonic)
+        assertEquals(true, f.keyMinor)
+        assertEquals(listOf(Chord(0.0, 9, true), Chord(2.0, 5, false)), f.chords)
+        assertEquals(400, f.waveform.size)
+        assertEquals(0.5f, f.waveform[200], 1e-6f)
+    }
+
+    @Test
+    fun truncatedFullAnalysisIsNull() {
+        val a = doubleArrayOf(124.0, 0.25, 0.9, 9.0, 1.0, 0.8, 2.0, 0.0, 9.0, 1.0)
+        assertNull(FullAnalysis.fromArray(a))
+        assertNull(FullAnalysis.fromArray(DoubleArray(3)))
+    }
 }

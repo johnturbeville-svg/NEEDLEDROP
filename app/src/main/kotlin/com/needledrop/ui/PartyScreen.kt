@@ -57,10 +57,15 @@ fun PartyScreen(
             Text(t.title, style = MaterialTheme.typography.headlineMedium, textAlign = TextAlign.Center, maxLines = 2, overflow = TextOverflow.Ellipsis)
             Text(t.artist, style = MaterialTheme.typography.titleMedium)
             Text(listOfNotNull(t.album, t.year?.toString()).joinToString(" · "), style = MaterialTheme.typography.bodyMedium)
+            s.music?.waveform?.takeIf { it.isNotEmpty() }?.let { peaks ->
+                Spacer(Modifier.height(12.dp))
+                val dur = t.durationMs / 1000.0
+                Waveform(peaks, if (dur > 0) (s.displayPositionSec / dur).toFloat() else 0f)
+            }
             Spacer(Modifier.height(12.dp))
-            Text(PartyUiLogic.musicInfoPlaceholder(), style = MaterialTheme.typography.bodySmall)
+            Text(PartyUiLogic.musicInfo(s.music?.takeIf { it.trackId == t.id }, s.displayPositionSec), style = MaterialTheme.typography.bodyMedium)
             Spacer(Modifier.height(12.dp))
-            Text(PartyUiLogic.nextLabel(s.next, s.secondsToNext), style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(PartyUiLogic.nextLabel(s.next, s.secondsToNext, s.nextKind), style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Spacer(Modifier.height(20.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(16.dp), verticalAlignment = Alignment.CenterVertically) {
                 FilledIconButton(onClick = onPlayPause, modifier = Modifier.size(72.dp)) { Text(if (s.playing) "❚❚" else "▶", fontSize = 26.sp) }

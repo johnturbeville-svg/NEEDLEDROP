@@ -32,6 +32,7 @@ fun SettingsScreen(
     volume: VolumeSettings,
     sources: List<SourceEntity>,
     progress: Pair<Int, Int>,
+    fullProgress: Pair<Int, Int>,
     scanning: Boolean,
     playlists: List<PlaylistSummary>,
     onPartyBoost: (Boolean) -> Unit,
@@ -43,6 +44,10 @@ fun SettingsScreen(
     onAnalyze: (Boolean) -> Unit,
     onExport: (PlaylistSummary) -> Unit,
     onBack: () -> Unit,
+    speakerDelay: String = "",
+    onCalibrate: () -> Unit = {},
+    beatmix: Boolean = true,
+    onBeatmix: (Boolean) -> Unit = {},
 ) {
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -55,6 +60,21 @@ fun SettingsScreen(
                 Text("Louder overall (−10 LUFS instead of −14). Quiet old songs get more limiting.", style = MaterialTheme.typography.bodySmall)
             }
             Switch(partyBoost, onPartyBoost)
+        }
+        HorizontalDivider()
+        Text("Transitions")
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            FilterChip(beatmix, { onBeatmix(true) }, label = { Text("Smart (beatmix when possible)") })
+            FilterChip(!beatmix, { onBeatmix(false) }, label = { Text("Fades only") })
+        }
+        Text("Smart beatmixes steady-beat songs with close tempos and fades everything else.", style = MaterialTheme.typography.bodySmall)
+        HorizontalDivider()
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text(speakerDelay)
+                Text("Keeps the beat display in time with what you hear. Calibrate once per speaker.", style = MaterialTheme.typography.bodySmall)
+            }
+            OutlinedButton(onClick = onCalibrate) { Text("Calibrate") }
         }
         HorizontalDivider()
         Text("Volume steps")
@@ -84,7 +104,7 @@ fun SettingsScreen(
             OutlinedButton(onClick = onRescan, enabled = !scanning) { Text(if (scanning) "Scanning…" else "Rescan") }
         }
         val (done, total) = progress
-        Text("Analyzed $done of $total songs")
+        Text("Fast pass $done/$total · Beats & key ${fullProgress.first}/${fullProgress.second}")
         if (total > 0) LinearProgressIndicator(progress = { done.toFloat() / total }, modifier = Modifier.fillMaxWidth())
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             OutlinedButton(onClick = { onAnalyze(false) }) { Text("Analyze now") }

@@ -2,7 +2,9 @@
 #include <jni.h>
 #include <unistd.h>
 
+#include <exception>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -30,17 +32,23 @@ std::string str(JNIEnv* env, jstring s) {
   return out;
 }
 
-nd::EdgeAnalysis edges(JNIEnv* env, jdoubleArray a) {
-  nd::EdgeAnalysis e;
-  if (env->GetArrayLength(a) < 5) return e;
-  double v[5];
-  env->GetDoubleArrayRegion(a, 0, 5, v);
-  e.durationSec = v[0];
-  e.leadingSilenceSec = v[1];
-  e.endOfAudioSec = v[2];
-  e.fadeStartSec = v[3];
-  e.outro = v[4] != 0.0 ? nd::Outro::Cold : nd::Outro::Fade;
-  return e;
+// Layout (Edges.toArray): duration, leadingSilence, endOfAudio, fadeStart, cold, [bpm, firstBeat, steadiness, hasGrid].
+nd::TrackTiming timing(JNIEnv* env, jdoubleArray a) {
+  nd::TrackTiming t;
+  const jsize n = env->GetArrayLength(a);
+  if (n < 5) return t;
+  double v[9] = {};
+  env->GetDoubleArrayRegion(a, 0, n >= 9 ? 9 : 5, v);
+  t.edges.durationSec = v[0];
+  t.edges.leadingSilenceSec = v[1];
+  t.edges.endOfAudioSec = v[2];
+  t.edges.fadeStartSec = v[3];
+  t.edges.outro = v[4] != 0.0 ? nd::Outro::Cold : nd::Outro::Fade;
+  t.grid.bpm = v[5];
+  t.grid.firstBeatSec = v[6];
+  t.grid.steadiness = v[7];
+  t.hasGrid = n >= 9 && v[8] != 0.0 && v[5] > 0.0;
+  return t;
 }
 
 // Takes ownership of fd (closes it); returns nullptr if it can't be decoded.
@@ -72,7 +80,7 @@ JNIEXPORT jboolean JNICALL FN(nativePlayNow)(JNIEnv* env, jclass, jlong h, jint 
                                              jdoubleArray e, jlong token) {
   auto d = openOwned(fd, str(env, ext));
   const bool ok = d != nullptr;
-  H(h)->engine.playNow(std::move(d), gainDb, edges(env, e), token);
+  H(h)->engine.playNow(std::move(d), gainDb, timing(env, e), token);
   return ok;
 }
 
@@ -80,7 +88,7 @@ JNIEXPORT jboolean JNICALL FN(nativeSetNext)(JNIEnv* env, jclass, jlong h, jint 
                                              jdoubleArray e, jlong token) {
   auto d = openOwned(fd, str(env, ext));
   const bool ok = d != nullptr;
-  H(h)->engine.setNext(std::move(d), gainDb, edges(env, e), token);
+  H(h)->engine.setNext(std::move(d), gainDb, timing(env, e), token);
   return ok;
 }
 
@@ -88,6 +96,29 @@ JNIEXPORT void JNICALL FN(nativeClearNext)(JNIEnv*, jclass, jlong h) { H(h)->eng
 JNIEXPORT void JNICALL FN(nativeSkip)(JNIEnv*, jclass, jlong h) { H(h)->engine.skip(); }
 JNIEXPORT void JNICALL FN(nativePause)(JNIEnv*, jclass, jlong h) { H(h)->engine.pause(); }
 JNIEXPORT void JNICALL FN(nativeResume)(JNIEnv*, jclass, jlong h) { H(h)->engine.resume(); }
+JNIEXPORT void JNICALL FN(nativeStartClicks)(JNIEnv*, jclass, jlong h, jdouble bpm) { H(h)->engine.startClicks(bpm); }
+JNIEXPORT void JNICALL FN(nativeStopClicks)(JNIEnv*, jclass, jlong h) { H(h)->engine.stopClicks(); }
+// Monotonic ns of each click rendered since nativeStartClicks (drains them); clicks rendered before the
+// stream's first callback can't be timed and are dropped.
+JNIEXPORT jlongArray JNICALL FN(nativeClickTimesNs)(JNIEnv* env, jclass, jlong h) {
+  int64_t frames[256];
+  const int n = H(h)->engine.clickFrames(frames, 256);
+  jlong out[256];
+  int m = 0;
+  for (int i = 0; i < n; ++i) {
+    const int64_t ns = H(h)->output.frameTimeNs(frames[i]);
+    if (ns >= 0) out[m++] = ns;
+  }
+  jlongArray arr = env->NewLongArray(m);
+  if (arr && m > 0) env->SetLongArrayRegion(arr, 0, m, out);
+  return arr;
+}
+JNIEXPORT jint JNICALL FN(nativeOutputLatencyMs)(JNIEnv*, jclass, jlong h) { return H(h)->output.latencyMillis(); }
+JNIEXPORT jint JNICALL FN(nativeOutputDeviceId)(JNIEnv*, jclass, jlong h) { return H(h)->output.deviceId(); }
+JNIEXPORT void JNICALL FN(nativeSetBeatmixAllowed)(JNIEnv*, jclass, jlong h, jboolean on) {
+  H(h)->engine.setBeatmixAllowed(on);
+}
+JNIEXPORT jint JNICALL FN(nativeNextTransitionKind)(JNIEnv*, jclass, jlong h) { return H(h)->engine.nextTransitionKind(); }
 JNIEXPORT void JNICALL FN(nativeSetMasterGain)(JNIEnv*, jclass, jlong h, jfloat g) { H(h)->engine.setMasterGain(g); }
 JNIEXPORT jdouble JNICALL FN(nativePositionSec)(JNIEnv*, jclass, jlong h) { return H(h)->engine.positionSec(); }
 JNIEXPORT jdouble JNICALL FN(nativeNextTransitionAtSec)(JNIEnv*, jclass, jlong h) {
@@ -118,6 +149,31 @@ JNIEXPORT jdoubleArray JNICALL FN(nativeAnalyzeFast)(JNIEnv* env, jclass, jint f
                        a->edges.outro == nd::Outro::Cold ? 1.0 : 0.0};
   jdoubleArray out = env->NewDoubleArray(7);
   env->SetDoubleArrayRegion(out, 0, 7, v);
+  return out;
+}
+
+JNIEXPORT jdoubleArray JNICALL FN(nativeAnalyzeFull)(JNIEnv* env, jclass, jint fd, jstring ext) {
+  auto d = openOwned(fd, str(env, ext));
+  if (!d) return nullptr;
+  std::optional<nd::FullAnalysis> a;
+  try {
+    a = nd::analyzeFull(*d);
+  } catch (const std::exception&) {  // e.g. bad_alloc on a huge file: mark it failed, don't kill the app
+    return nullptr;
+  }
+  if (!a) return nullptr;
+  // Layout documented in domain FullAnalysis.fromArray.
+  std::vector<double> v = {a->grid.bpm,  a->grid.firstBeatSec,  a->grid.steadiness,
+                           static_cast<double>(a->key.tonic), a->key.minor ? 1.0 : 0.0, a->key.confidence,
+                           static_cast<double>(a->chords.size())};
+  for (const auto& c : a->chords) {
+    v.push_back(c.startSec);
+    v.push_back(c.root);
+    v.push_back(c.minor ? 1.0 : 0.0);
+  }
+  for (float w : a->waveform) v.push_back(w);
+  jdoubleArray out = env->NewDoubleArray(static_cast<jsize>(v.size()));
+  env->SetDoubleArrayRegion(out, 0, static_cast<jsize>(v.size()), v.data());
   return out;
 }
 

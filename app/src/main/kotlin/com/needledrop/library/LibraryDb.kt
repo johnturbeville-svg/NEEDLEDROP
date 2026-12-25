@@ -8,6 +8,10 @@ import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.PrimaryKey
 import androidx.room.Query
+import androidx.room.migration.Migration
+import androidx.sqlite.db.SupportSQLiteDatabase
+import com.needledrop.domain.engine.Chord
+import com.needledrop.domain.engine.FullAnalysis
 import androidx.room.RoomDatabase
 import androidx.room.Upsert
 import kotlinx.coroutines.flow.Flow
@@ -55,6 +59,36 @@ data class AnalysisEntity(
     val coldEnding: Boolean = true,
 )
 
+/** Second-pass analysis. chords: "start:root:minor;..." (root -1 = none). waveform: 400 bytes, value x 255. */
+@Entity(tableName = "music_analysis")
+data class MusicAnalysisEntity(
+    @PrimaryKey val trackId: Long,
+    val failed: Boolean,
+    val bpm: Double = 0.0,
+    val firstBeatSec: Double = 0.0,
+    val steadiness: Double = 0.0,
+    val keyTonic: Int = -1,
+    val keyMinor: Boolean = false,
+    val chords: String = "",
+    val waveform: ByteArray = ByteArray(0),
+) {
+    fun chordList(): List<Chord> = if (chords.isEmpty()) emptyList() else chords.split(';').map {
+        val (t, r, m) = it.split(':')
+        Chord(t.toDouble(), r.toInt(), m == "1")
+    }
+
+    fun waveformValues(): FloatArray = FloatArray(waveform.size) { (waveform[it].toInt() and 0xFF) / 255f }
+
+    companion object {
+        fun from(trackId: Long, f: FullAnalysis) = MusicAnalysisEntity(
+            trackId, failed = false, bpm = f.bpm, firstBeatSec = f.firstBeatSec, steadiness = f.steadiness,
+            keyTonic = f.keyTonic, keyMinor = f.keyMinor,
+            chords = f.chords.joinToString(";") { "${it.startSec}:${it.root}:${if (it.minor) 1 else 0}" },
+            waveform = ByteArray(f.waveform.size) { (f.waveform[it].coerceIn(0f, 1f) * 255f + 0.5f).toInt().toByte() },
+        )
+    }
+}
+
 @Entity(tableName = "playlists", indices = [Index(value = ["m3uUri"], unique = true)])
 data class PlaylistEntity(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
@@ -71,6 +105,7 @@ data class TrackRow(
     val id: Long, val uri: String, val relPath: String, val ext: String, val title: String, val artist: String,
     val album: String, val year: Int?, val genre: String?, val durationMs: Long, val dateAddedMs: Long,
     val present: Boolean, val mounted: Boolean,
+    val bpm: Double? = null, val keyTonic: Int? = null, val keyMinor: Boolean? = null,
 )
 
 @Dao
@@ -91,7 +126,10 @@ interface LibraryDao {
     @Query("DELETE FROM tracks WHERE sourceId = :sourceId") suspend fun deleteTracksOf(sourceId: Long)
     @Query(
         "SELECT t.id, t.uri, t.relPath, t.ext, t.title, t.artist, t.album, t.year, t.genre, t.durationMs, " +
-            "t.dateAddedMs, t.present, s.mounted FROM tracks t JOIN sources s ON s.id = t.sourceId",
+            "t.dateAddedMs, t.present, s.mounted, " +
+            "CASE WHEN m.failed = 0 AND m.bpm > 0 THEN m.bpm END AS bpm, " +
+            "CASE WHEN m.failed = 0 AND m.keyTonic >= 0 THEN m.keyTonic END AS keyTonic, m.keyMinor " +
+            "FROM tracks t JOIN sources s ON s.id = t.sourceId LEFT JOIN music_analysis m ON m.trackId = t.id",
     )
     fun trackRows(): Flow<List<TrackRow>>
 
@@ -105,6 +143,17 @@ interface LibraryDao {
     @Query("SELECT COUNT(*) FROM analysis WHERE trackId IN (SELECT id FROM tracks)") fun analyzedCount(): Flow<Int>
     @Query("SELECT COUNT(*) FROM tracks") fun trackCount(): Flow<Int>
     @Query("DELETE FROM analysis WHERE trackId NOT IN (SELECT id FROM tracks)") suspend fun deleteOrphanAnalysis()
+    @Query("DELETE FROM music_analysis WHERE trackId NOT IN (SELECT id FROM tracks)") suspend fun deleteOrphanMusic()
+
+    @Upsert suspend fun upsertMusic(m: MusicAnalysisEntity)
+    @Query("SELECT * FROM music_analysis WHERE trackId = :id") suspend fun music(id: Long): MusicAnalysisEntity?
+    @Query(
+        "SELECT t.id FROM tracks t JOIN sources s ON s.id = t.sourceId JOIN analysis a ON a.trackId = t.id " +
+            "WHERE t.present = 1 AND s.mounted = 1 AND a.failed = 0 AND t.id NOT IN (SELECT trackId FROM music_analysis) " +
+            "ORDER BY t.id LIMIT :limit",
+    )
+    suspend fun pendingFullAnalysis(limit: Int): List<Long>
+    @Query("SELECT COUNT(*) FROM music_analysis WHERE trackId IN (SELECT id FROM tracks)") fun fullAnalyzedCount(): Flow<Int>
 
     @Insert(onConflict = OnConflictStrategy.ABORT) suspend fun insertPlaylist(p: PlaylistEntity): Long
     @Query("SELECT * FROM playlists WHERE m3uUri = :uri") suspend fun playlistByM3u(uri: String): PlaylistEntity?
@@ -116,10 +165,21 @@ interface LibraryDao {
 }
 
 @Database(
-    entities = [SourceEntity::class, TrackEntity::class, AnalysisEntity::class, PlaylistEntity::class, PlaylistTrackEntity::class],
-    version = 1,
-    exportSchema = false,
+    entities = [SourceEntity::class, TrackEntity::class, AnalysisEntity::class, MusicAnalysisEntity::class, PlaylistEntity::class, PlaylistTrackEntity::class],
+    version = 2,
+    exportSchema = true,
 )
 abstract class LibraryDb : RoomDatabase() {
     abstract fun dao(): LibraryDao
+}
+
+/** v1 (Party Mode v0.1.0) -> v2: adds the second-pass music analysis table. */
+val MIGRATION_1_2 = object : Migration(1, 2) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL(
+            "CREATE TABLE IF NOT EXISTS `music_analysis` (`trackId` INTEGER NOT NULL, `failed` INTEGER NOT NULL, " +
+                "`bpm` REAL NOT NULL, `firstBeatSec` REAL NOT NULL, `steadiness` REAL NOT NULL, `keyTonic` INTEGER NOT NULL, " +
+                "`keyMinor` INTEGER NOT NULL, `chords` TEXT NOT NULL, `waveform` BLOB NOT NULL, PRIMARY KEY(`trackId`))",
+        )
+    }
 }

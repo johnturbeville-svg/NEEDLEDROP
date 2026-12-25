@@ -59,4 +59,35 @@ class SimilarTest {
         val lib = listOf(last, track(2, artist = "X", available = false), track(3, artist = "Y", genre = "Jazz", year = 1990))
         assertTrue(Similar.pick(last, lib, setOf(1L), Random(0))?.id == 3L)
     }
+
+    @Test
+    fun prefersMixableTempo() {
+        val from = track(1, artist = "Chicago", genre = "Rock", year = 1976, bpm = 124.0)
+        val lib = listOf(from,
+            track(2, artist = "X", genre = "Rock", year = 1977, bpm = 140.0),
+            track(3, artist = "Y", genre = "Rock", year = 1978, bpm = 63.0),  // half-time of 126: mixable
+            track(4, artist = "Z", genre = "Rock", year = 1975, bpm = null))
+        repeat(20) { assertEquals(3L, Similar.pick(from, lib, setOf(1L), Random(it))?.id) }
+    }
+
+    @Test
+    fun tempoNeverOverridesTiers() {
+        val from = track(1, artist = "Chicago", genre = "Rock", year = 1976, bpm = 124.0)
+        val lib = listOf(from,
+            track(2, artist = "X", genre = "Rock", year = 1977, bpm = 90.0),
+            track(3, artist = "Y", genre = "Pop", year = 2020, bpm = 124.0))
+        assertEquals(2L, Similar.pick(from, lib, setOf(1L), Random(0))?.id)
+    }
+
+    @Test
+    fun keyCompatibleBreaksTies() {
+        // A minor = 8A. Neighbours: 7A (D minor), 9A (E minor), 8B (C major). F# major = 2B is not.
+        val from = track(1, artist = "Chicago", genre = "Rock", year = 1976, bpm = 124.0, keyTonic = 9, keyMinor = true)
+        fun t(id: Long, tonic: Int, minor: Boolean) =
+            track(id, artist = "A$id", genre = "Rock", year = 1976, bpm = 125.0, keyTonic = tonic, keyMinor = minor)
+        for ((tonic, minor) in listOf(2 to true, 4 to true, 0 to false)) {
+            val lib = listOf(from, t(2, 6, false), t(3, tonic, minor), t(4, 1, false))
+            repeat(10) { assertEquals(3L, Similar.pick(from, lib, setOf(1L), Random(it))?.id, "tonic $tonic") }
+        }
+    }
 }

@@ -9,6 +9,7 @@ import com.needledrop.library.LibraryRepository
 class LibraryTrackAccess(private val repo: LibraryRepository, private val files: FileAccess) : TrackAccess {
     override suspend fun analysisFor(trackId: Long) = repo.analysisFor(trackId)
     override suspend fun analyzeNow(trackId: Long) = repo.analyzeNow(trackId)
+    override suspend fun musicFor(trackId: Long) = repo.musicFor(trackId)
     override suspend fun openFd(track: Track) = files.openFd(track.uri)
     override suspend fun extOf(trackId: Long) = repo.extOf(trackId)
     override suspend fun unreachableTracksWith(track: Track) = repo.unreachableTracksWith(track.id)
@@ -20,6 +21,10 @@ class PrefsSettingsStore(context: Context) : SettingsStore {
     override var partyBoost: Boolean
         get() = prefs.getBoolean("partyBoost", false)
         set(v) = prefs.edit().putBoolean("partyBoost", v).apply()
+
+    override var beatmix: Boolean
+        get() = prefs.getBoolean("beatmix", true)
+        set(v) = prefs.edit().putBoolean("beatmix", v).apply()
 
     override var volume: VolumeSettings
         get() {

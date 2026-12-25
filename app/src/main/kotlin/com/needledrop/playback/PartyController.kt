@@ -5,16 +5,20 @@ import android.media.AudioAttributes
 import android.media.AudioFocusRequest
 import android.media.AudioManager
 import android.app.NotificationManager
+import com.needledrop.domain.LatencyCalibrator
 import com.needledrop.domain.PartyQueue
 import com.needledrop.domain.PlayOrder
 import com.needledrop.domain.Track
 import com.needledrop.domain.VolumeSettings
+import com.needledrop.domain.engine.Chord
 import com.needledrop.engine.NativeEngine
 import com.needledrop.library.FileAccess
 import com.needledrop.library.LibraryRepository
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
 import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -23,6 +27,16 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import java.util.concurrent.Executors
 import kotlin.random.Random
+
+/** Full-pass results for the song playing now (UI form of MusicAnalysisEntity). */
+class NowPlayingMusic(
+    val trackId: Long,
+    val bpm: Double?,
+    val keyTonic: Int?,
+    val keyMinor: Boolean,
+    val chords: List<Chord>,
+    val waveform: FloatArray,
+)
 
 data class PartyUiState(
     val current: Track? = null,
@@ -34,7 +48,19 @@ data class PartyUiState(
     val order: PlayOrder? = null,
     val volume: VolumeSettings = VolumeSettings.DEFAULT,
     val partyBoost: Boolean = false,
+    val beatmix: Boolean = true,
     val dndOn: Boolean = false,
+    /** Where the listener is in the current song: engine position minus the speaker delay. */
+    val displayPositionSec: Double = 0.0,
+    /** Speaker delay applied to everything shown on screen (calibrated, else Oboe's estimate, else 0). */
+    val displayLatencyMs: Int = 0,
+    val latencyCalibrated: Boolean = false,
+    /** Product name of the audio output, when the output is open. */
+    val outputName: String? = null,
+    /** Key/BPM/chords/waveform of the current song; null until its full analysis exists. */
+    val music: NowPlayingMusic? = null,
+    /** Planned transition into [next]: 0 cold, 1 fade, 2 beatmix, -1 none. */
+    val nextKind: Int = -1,
 )
 
 /**
@@ -61,10 +87,13 @@ class PartyController(
     private var outputIdleSinceMs = 0L
     private var lastOutputAttemptMs = 0L
     private var wasActive = false
+    private val latencyStore = OutputLatencyStore(context)
+    @Volatile private var calibrating = false
+    private var outputDevice: Pair<Int, android.media.AudioDeviceInfo?> = 0 to null
     private val queue = PartyQueue({ tracks }, { playlists }, Random.Default)
     private val player by lazy { PartyPlayer(engine, LibraryTrackAccess(library, files), queue, settings) }
 
-    private val _state = MutableStateFlow(PartyUiState(volume = settings.volume, partyBoost = settings.partyBoost))
+    private val _state = MutableStateFlow(PartyUiState(volume = settings.volume, partyBoost = settings.partyBoost, beatmix = settings.beatmix))
     val state: StateFlow<PartyUiState> = _state
 
     private val focusRequest = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
@@ -84,7 +113,7 @@ class PartyController(
                     player.pump()
                     publish()
                 }
-                if (engineCreated) syncOutput()
+                if (engineCreated) { syncOutput(); refreshLatency() }
                 delay(50)
             }
         }
@@ -93,7 +122,7 @@ class PartyController(
     /** Audio output runs only while playing (or briefly paused), so an idle party doesn't drain the battery. */
     private fun syncOutput() {
         val now = android.os.SystemClock.elapsedRealtime()
-        if (player.state == PartyPlayer.State.PLAYING) {
+        if (player.state == PartyPlayer.State.PLAYING || calibrating) {
             outputIdleSinceMs = 0
             if (!outputOn && now - lastOutputAttemptMs >= 1000) {  // retry once a second if the device refused
                 lastOutputAttemptMs = now
@@ -105,25 +134,95 @@ class PartyController(
         }
     }
 
+    private fun device(): android.media.AudioDeviceInfo? {
+        val id = if (outputOn) engine.outputDeviceId() else 0
+        if (id != outputDevice.first) {
+            outputDevice = id to if (id == 0) null
+                else am.getDevices(AudioManager.GET_DEVICES_OUTPUTS).firstOrNull { it.id == id }
+        }
+        return outputDevice.second
+    }
+
+    private fun deviceKey(): String? = device()?.let { OutputLatencyStore.deviceKey(it.type, it.productName) }
+
+    private fun refreshLatency() {
+        val calibrated = deviceKey()?.let(latencyStore::get)
+        val ms = calibrated ?: (if (outputOn) engine.outputLatencyMs() else null) ?: 0
+        val name = device()?.productName?.toString()
+        val st = _state.value
+        if (st.displayLatencyMs != ms || st.latencyCalibrated != (calibrated != null) || st.outputName != name) {
+            _state.value = st.copy(displayLatencyMs = ms, latencyCalibrated = calibrated != null, outputName = name)
+        }
+    }
+
+    /** Pauses the party and plays calibration clicks on the current output until [finishCalibration]. */
+    fun startCalibration() = scope.launch {
+        if (player.state == PartyPlayer.State.PLAYING) player.pause()
+        focusGranted()
+        calibrating = true
+        if (!outputOn) { outputOn = engine.start(); lastOutputAttemptMs = android.os.SystemClock.elapsedRealtime() }
+        engine.clickTimesNs()  // drop anything stale
+        engine.startClicks(LatencyCalibrator.CLICK_BPM)
+        publish()
+    }
+
+    /** Stops the clicks; the estimated delay in ms, or null when the taps were too few or too scattered. */
+    fun finishCalibration(tapNs: List<Long>): Deferred<Int?> = scope.async {
+        val clicks = engine.clickTimesNs().toList()
+        engine.stopClicks()
+        calibrating = false
+        LatencyCalibrator.estimateMs(clicks, tapNs)
+    }
+
+    fun cancelCalibration() = scope.launch {
+        if (calibrating) { engine.stopClicks(); calibrating = false }
+    }
+
+    fun saveCalibration(ms: Int) = scope.launch {
+        deviceKey()?.let { latencyStore.set(it, ms) }
+        refreshLatency()
+    }
+
     /** Thread-safe immediate silence; used where waiting for the player thread could leak sound to the phone speaker. */
     private fun pauseNow() {
         if (engineCreated) engine.pause()
     }
 
-    private fun publish() {
+    private var musicFor: Long = -1
+    private var music: NowPlayingMusic? = null
+
+    private suspend fun currentMusic(): NowPlayingMusic? {
+        val id = queue.current?.id ?: return null
+        if (id != musicFor) {
+            musicFor = id
+            music = library.musicFor(id)?.takeUnless { it.failed }?.let {
+                NowPlayingMusic(id, it.bpm.takeIf { b -> b > 0 }, it.keyTonic.takeIf { k -> k in 0..11 }, it.keyMinor,
+                    it.chordList(), it.waveformValues())
+            }
+        }
+        return music
+    }
+
+    private suspend fun publish() {
         val pos = if (_state.value.active) engine.positionSec() else 0.0
         val nt = if (_state.value.active) engine.nextTransitionAtSec() else -1.0
+        val lat = _state.value.displayLatencyMs
         _state.value = _state.value.copy(
+            displayPositionSec = LatencyCalibrator.displayPositionSec(pos, lat),
             current = queue.current,
             upNext = queue.upNext,
             next = queue.peekNext(),
-            secondsToNext = if (nt >= 0) (nt - pos).coerceAtLeast(0.0) else null,
+            // what the listener hears lags the engine by the speaker delay
+            secondsToNext = if (nt >= 0) (nt - LatencyCalibrator.displayPositionSec(pos, lat)).coerceAtLeast(0.0) else null,
             playing = player.state == PartyPlayer.State.PLAYING,
             active = player.state != PartyPlayer.State.STOPPED,
             order = queue.order,
             volume = settings.volume,
             partyBoost = settings.partyBoost,
+            beatmix = settings.beatmix,
             dndOn = dnd.enabled.value,
+            music = currentMusic(),
+            nextKind = if (_state.value.active) engine.nextTransitionKind() else -1,
         )
         val active = _state.value.active
         if (wasActive && !active) partyOver()
@@ -189,6 +288,7 @@ class PartyController(
     fun setVolumeSteps(steps: Int) = scope.launch { player.setVolume(settings.volume.withSteps(steps)); publish() }
     fun setVolumeCap(capPercent: Int?) = scope.launch { player.setVolume(settings.volume.withCap(capPercent)); publish() }
     fun setPartyBoost(on: Boolean) = scope.launch { player.setPartyBoost(on); publish() }
+    fun setBeatmix(on: Boolean) = scope.launch { player.setBeatmix(on); publish() }
     fun playNext(t: Track) = scope.launch { queue.playNext(t); publish() }
     fun move(from: Int, to: Int) = scope.launch { queue.move(from, to); publish() }
     fun remove(i: Int) = scope.launch { queue.remove(i); publish() }

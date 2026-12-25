@@ -11,6 +11,11 @@ data class Track(
     val durationMs: Long,
     val dateAddedMs: Long,
     val available: Boolean,
+    /** From the full analysis pass; null until it has run or when the song has no steady tempo. */
+    val bpm: Double? = null,
+    /** Pitch class 0..11 (C = 0); null when unknown. */
+    val keyTonic: Int? = null,
+    val keyMinor: Boolean = false,
 )
 
 object TrackDefaults {

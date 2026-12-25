@@ -3,7 +3,10 @@ package com.needledrop.domain
 import kotlin.math.abs
 import kotlin.random.Random
 
-/** Picks a "similar" next song when a play order runs out (v1: genre + era; BPM/key come in Plan 2). */
+/**
+ * Picks a "similar" next song when a play order runs out: genre + era tiers first, then, within the chosen
+ * tier, a tempo the engine can beatmix and then a Camelot-compatible key, each only if any candidate has it.
+ */
 object Similar {
     private const val YEAR_WINDOW = 5
 
@@ -21,8 +24,18 @@ object Similar {
         )
         for (tier in tiers) {
             val c = pool.filter(tier)
-            if (c.isNotEmpty()) return c.random(random)
+            if (c.isNotEmpty()) return narrow(last, c).random(random)
         }
         return null
+    }
+
+    private fun narrow(last: Track, tier: List<Track>): List<Track> {
+        val lastBpm = last.bpm
+        val mixable = if (lastBpm == null) tier
+            else tier.filter { it.bpm != null && MusicNotation.tempoMixable(lastBpm, it.bpm) }.ifEmpty { tier }
+        val tonic = last.keyTonic ?: return mixable
+        return mixable.filter {
+            it.keyTonic != null && MusicNotation.keysCompatible(tonic, last.keyMinor, it.keyTonic, it.keyMinor)
+        }.ifEmpty { mixable }
     }
 }

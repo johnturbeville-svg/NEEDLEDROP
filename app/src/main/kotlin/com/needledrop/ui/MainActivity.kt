@@ -47,7 +47,7 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-private enum class Screen { Party, Settings }
+private enum class Screen { Party, Settings, Calibrate }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -56,6 +56,7 @@ private fun App(vm: PartyViewModel) {
     val s by vm.state.collectAsState()
     val tracks by vm.tracks.collectAsState()
     val progress by vm.progress.collectAsState()
+    val fullProgress by vm.fullProgress.collectAsState()
     val sources by vm.sources.collectAsState()
     val playlists by vm.playlists.collectAsState()
     val scanning by vm.scanning.collectAsState()
@@ -89,10 +90,22 @@ private fun App(vm: PartyViewModel) {
         return
     }
 
+    if (screen == Screen.Calibrate) {
+        BackHandler { vm.party.cancelCalibration(); screen = Screen.Settings }
+        CalibrationScreen(
+            outputName = s.outputName,
+            onStart = { vm.party.startCalibration() },
+            onFinish = { taps -> vm.party.finishCalibration(taps).await() },
+            onSave = { ms -> vm.party.saveCalibration(ms); screen = Screen.Settings },
+            onCancel = { vm.party.cancelCalibration(); screen = Screen.Settings },
+        )
+        return
+    }
+
     if (screen == Screen.Settings) {
         BackHandler { screen = Screen.Party }
         SettingsScreen(
-            s.partyBoost, s.volume, sources, progress, scanning, playlists,
+            s.partyBoost, s.volume, sources, progress, fullProgress, scanning, playlists,
             onPartyBoost = { vm.party.setPartyBoost(it) },
             onSteps = { vm.party.setVolumeSteps(it) },
             onCap = { vm.party.setVolumeCap(it) },
@@ -102,6 +115,10 @@ private fun App(vm: PartyViewModel) {
             onAnalyze = vm::analyze,
             onExport = { exporting = it; export.launch("${it.name}.m3u8") },
             onBack = { screen = Screen.Party },
+            speakerDelay = PartyUiLogic.speakerDelayLabel(s.displayLatencyMs, s.latencyCalibrated, s.outputName),
+            onCalibrate = { screen = Screen.Calibrate },
+            beatmix = s.beatmix,
+            onBeatmix = { vm.party.setBeatmix(it) },
         )
         return
     }

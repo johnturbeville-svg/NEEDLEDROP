@@ -23,6 +23,18 @@ target_include_directories(nd_third_party
   PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/third_party/ebur128/queue)
 target_compile_definitions(nd_third_party
   PUBLIC OUTSIDE_SPEEX RANDOM_PREFIX=nd_speex FLOATING_POINT EXPORT=)
+# qm-dsp (beat tracking, key, chroma) — C++, vendored subset
+file(GLOB_RECURSE ND_QM_SOURCES CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/third_party/qm-dsp/*.cpp)
+target_sources(nd_third_party PRIVATE ${ND_QM_SOURCES}
+  ${CMAKE_CURRENT_SOURCE_DIR}/third_party/qm-dsp/ext/kissfft/kiss_fft.c
+  ${CMAKE_CURRENT_SOURCE_DIR}/third_party/qm-dsp/ext/kissfft/kiss_fftr.c)
+target_include_directories(nd_third_party
+  PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/third_party/qm-dsp
+  PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/third_party/qm-dsp/ext/kissfft)
+target_compile_definitions(nd_third_party PRIVATE kiss_fft_scalar=double)
+# Rubber Band (key-locked time-stretch), single-file build
+target_sources(nd_third_party PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/third_party/rubberband/single/RubberBandSingle.cpp)
+target_include_directories(nd_third_party PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/third_party/rubberband)
 target_compile_options(nd_third_party PRIVATE -w)
 target_link_libraries(nd_third_party PUBLIC m)
 
@@ -51,9 +63,15 @@ if(ND_BUILD_TESTS)
   enable_testing()
   file(GLOB ND_TEST_SOURCES CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/tests/*.cpp)
   add_executable(nd_core_tests ${ND_TEST_SOURCES})
+  target_include_directories(nd_core_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)  # white-box tests of Voice
   target_include_directories(nd_core_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/tests ${CMAKE_CURRENT_SOURCE_DIR}/src)
   target_link_libraries(nd_core_tests PRIVATE nd_core GTest::gtest_main)
   target_compile_definitions(nd_core_tests PRIVATE ND_FIXTURES_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures")
+  if(NOT ND_SANITIZE AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    # realtime_alloc_test counts the audio path's heap allocations through the linker's malloc wrapping
+    target_compile_definitions(nd_core_tests PRIVATE ND_ALLOC_COUNTING=1)
+    target_link_options(nd_core_tests PRIVATE -Wl,--wrap=malloc -Wl,--wrap=posix_memalign)
+  endif()
   include(GoogleTest)
   gtest_discover_tests(nd_core_tests DISCOVERY_TIMEOUT 60)
 endif()

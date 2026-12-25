@@ -1,23 +1,30 @@
 package com.needledrop.domain.engine
 
-/** Mirrors nd::EdgeAnalysis. All times in seconds. */
+/** Mirrors nd::TrackTiming (edges plus the beat grid from the full pass). All times in seconds. */
 data class Edges(
     val durationSec: Double,
     val leadingSilenceSec: Double,
     val endOfAudioSec: Double,
     val fadeStartSec: Double,
     val coldEnding: Boolean,
+    val bpm: Double = 0.0,
+    val firstBeatSec: Double = 0.0,
+    val steadiness: Double = 0.0,
+    /** False until the full analysis pass found a tempo: the engine then never beatmixes this song. */
+    val hasGrid: Boolean = false,
 ) {
     init {
-        listOf(durationSec, leadingSilenceSec, endOfAudioSec, fadeStartSec).forEach {
+        listOf(durationSec, leadingSilenceSec, endOfAudioSec, fadeStartSec, bpm, firstBeatSec, steadiness).forEach {
             require(it.isFinite() && it >= 0.0) { "Edge times must be finite and >= 0: $this" }
         }
     }
 
-    fun toArray() = doubleArrayOf(durationSec, leadingSilenceSec, endOfAudioSec, fadeStartSec, if (coldEnding) 1.0 else 0.0)
+    /** Layout: [fromArray]'s five values, then bpm, firstBeat, steadiness, hasGrid(1/0). */
+    fun toArray() = doubleArrayOf(durationSec, leadingSilenceSec, endOfAudioSec, fadeStartSec, if (coldEnding) 1.0 else 0.0,
+        bpm, firstBeatSec, steadiness, if (hasGrid) 1.0 else 0.0)
 
     companion object {
-        /** Layout: duration, leadingSilence, endOfAudio, fadeStart, cold(1)/fade(0). */
+        /** Layout: duration, leadingSilence, endOfAudio, fadeStart, cold(1)/fade(0). No grid. */
         fun fromArray(a: DoubleArray, offset: Int = 0) =
             Edges(a[offset], a[offset + 1], a[offset + 2], a[offset + 3], a[offset + 4] != 0.0)
     }
@@ -27,6 +34,33 @@ data class FastAnalysis(val integratedLufs: Double, val truePeakDbtp: Double, va
     companion object {
         /** Layout: lufs, truePeak, then [Edges.fromArray] layout. */
         fun fromArray(a: DoubleArray) = FastAnalysis(a[0], a[1], Edges.fromArray(a, 2))
+    }
+}
+
+data class Chord(val startSec: Double, val root: Int, val minor: Boolean)  // root -1 = no chord
+
+/** Second-pass analysis (beats, key, approximate chords, waveform overview). keyTonic -1 = no key; bpm 0 = no tempo. */
+class FullAnalysis(
+    val bpm: Double,
+    val firstBeatSec: Double,
+    val steadiness: Double,
+    val keyTonic: Int,
+    val keyMinor: Boolean,
+    val chords: List<Chord>,
+    val waveform: FloatArray,
+) {
+    companion object {
+        const val WAVEFORM_POINTS = 400
+
+        /** Layout: bpm, firstBeat, steadiness, tonic, minor, keyConfidence, nChords, (start, root, minor) x n, 400 waveform values. */
+        fun fromArray(a: DoubleArray): FullAnalysis? {
+            if (a.size < 7) return null
+            val n = a[6].toInt()
+            if (n < 0 || a.size != 7 + 3 * n + WAVEFORM_POINTS) return null
+            val chords = List(n) { i -> Chord(a[7 + 3 * i], a[8 + 3 * i].toInt(), a[9 + 3 * i] != 0.0) }
+            val wave = FloatArray(WAVEFORM_POINTS) { a[7 + 3 * n + it].toFloat() }
+            return FullAnalysis(a[0], a[1], a[2], a[3].toInt(), a[4] != 0.0, chords, wave)
+        }
     }
 }
 
@@ -59,6 +93,10 @@ interface EngineApi {
     fun pause()
     fun resume()
     fun setMasterGain(linear: Float)
+    /** Applies to transitions planned from now on. */
+    fun setBeatmixAllowed(on: Boolean)
+    /** 0 cold, 1 fade, 2 beatmix; -1 when no next song is loaded. */
+    fun nextTransitionKind(): Int
     fun positionSec(): Double
     fun nextTransitionAtSec(): Double
     fun pollEvents(): List<EngineEvent>

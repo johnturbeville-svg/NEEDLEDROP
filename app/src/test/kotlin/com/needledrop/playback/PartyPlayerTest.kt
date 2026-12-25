@@ -8,6 +8,8 @@ import com.needledrop.domain.engine.Edges
 import com.needledrop.domain.engine.EngineApi
 import com.needledrop.domain.engine.EngineEvent
 import com.needledrop.library.AnalysisEntity
+import com.needledrop.library.MusicAnalysisEntity
+import org.junit.Assert.assertFalse
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -22,6 +24,9 @@ class FakeEngine : EngineApi {
     var skipped = 0
     var paused = false
     var lastMasterGain = -1f
+    var beatmixAllowed: Boolean? = null
+    override fun setBeatmixAllowed(on: Boolean) { beatmixAllowed = on }
+    override fun nextTransitionKind() = -1
     override fun playNow(fd: Int, ext: String, gainDb: Double, edges: Edges, token: Long) = true.also { loads += Load("now", token, gainDb, edges) }
     override fun setNext(fd: Int, ext: String, gainDb: Double, edges: Edges, token: Long) = true.also { loads += Load("next", token, gainDb, edges) }
     override fun clearNext() { cleared++ }
@@ -41,6 +46,8 @@ class FakeAccess : TrackAccess {
     val unopenable = mutableSetOf<Long>()
     val goneSource = mutableSetOf<Long>()
     val openCalls = mutableListOf<Long>()
+    val music = mutableMapOf<Long, MusicAnalysisEntity>()
+    override suspend fun musicFor(trackId: Long) = music[trackId]
     override suspend fun analysisFor(trackId: Long) = analyses[trackId]
     override suspend fun analyzeNow(trackId: Long): AnalysisEntity? { jitCalls += trackId; return jit[trackId]?.also { analyses[trackId] = it } }
     override suspend fun openFd(track: Track): Int? { openCalls += track.id; return if (track.id in unopenable) null else 7 }
@@ -48,8 +55,9 @@ class FakeAccess : TrackAccess {
     override suspend fun extOf(trackId: Long) = "mp3"
 }
 
-class FakeSettings(boost: Boolean = false) : SettingsStore {
+class FakeSettings(boost: Boolean = false, beatmix: Boolean = true) : SettingsStore {
     override var partyBoost = boost
+    override var beatmix = beatmix
     override var volume = VolumeSettings(100, 60, null)
 }
 
@@ -68,6 +76,56 @@ class PartyPlayerTest {
     fun startPlaysCurrentWithTargetGain() = runTest {
         player.start(PlayOrder.ByDateAdded(false))
         assertEquals(FakeEngine.Load("now", 1, 6.0, Edges(200.0, 0.5, 199.0, 190.0, false)), engine.loads.single())
+    }
+
+    @Test
+    fun fullAnalysisPassesGrid() = runTest {
+        access.music[1] = MusicAnalysisEntity(1, failed = false, bpm = 124.0, firstBeatSec = 0.3, steadiness = 0.9)
+        player.start(PlayOrder.ByDateAdded(false))
+        val e = engine.loads.single().edges
+        assertTrue(e.hasGrid)
+        assertEquals(124.0, e.bpm, 0.0)
+        assertEquals(0.3, e.firstBeatSec, 0.0)
+        assertEquals(0.9, e.steadiness, 0.0)
+    }
+
+    @Test
+    fun roundingNegativeFirstBeatDoesNotCrash() = runTest {
+        access.music[1] = MusicAnalysisEntity(1, failed = false, bpm = 124.0, firstBeatSec = -1e-17, steadiness = 0.9)
+        player.start(PlayOrder.ByDateAdded(false))
+        assertEquals(0.0, engine.loads.single().edges.firstBeatSec, 0.0)
+    }
+
+    @Test
+    fun noFullAnalysisMeansNoGrid() = runTest {
+        access.music[2] = MusicAnalysisEntity(2, failed = true)
+        access.music[3] = MusicAnalysisEntity(3, failed = false, bpm = 0.0)  // analysed, no tempo found
+        player.start(PlayOrder.ByDateAdded(false))
+        engine.events += EngineEvent.TrackStarted(1)
+        engine.events += EngineEvent.NeedNext(1)
+        player.pump()
+        engine.events += EngineEvent.TrackStarted(2)
+        engine.events += EngineEvent.NeedNext(2)
+        player.pump()
+        assertEquals(listOf(1L, 2L, 3L), engine.loads.map { it.token })
+        engine.loads.forEach { assertFalse("token ${it.token}", it.edges.hasGrid) }
+    }
+
+    @Test
+    fun beatmixSettingReachesEngine() = runTest {
+        val off = FakeSettings(beatmix = false)
+        val p = PartyPlayer(engine, access, queue, off, computeGainDb = { l, t -> t - l }, gainFor = { 1f })
+        assertEquals(false, engine.beatmixAllowed)
+        p.start(PlayOrder.ByDateAdded(false))
+        engine.events += EngineEvent.TrackStarted(1)
+        engine.events += EngineEvent.NeedNext(1)
+        p.pump()
+        p.setBeatmix(true)
+        assertEquals(true, engine.beatmixAllowed)
+        assertTrue(off.beatmix)
+        // the preloaded next is re-planned with the new setting
+        assertEquals(1, engine.cleared)
+        assertEquals(listOf("now", "next", "next"), engine.loads.map { it.kind })
     }
 
     @Test
