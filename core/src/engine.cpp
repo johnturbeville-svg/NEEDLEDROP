@@ -4,6 +4,7 @@
 #include <cmath>
 #include <cstring>
 
+#include "dj_mixer.h"
 #include "ring_buffer.h"
 #include "voice.h"
 
@@ -13,14 +14,23 @@ constexpr double kSkipFadeSec = 1.5;
 constexpr double kPlayNowFadeSec = 0.3;
 constexpr int kMaxBlock = 1024;
 constexpr int kSteerBlock = 256;              // tempo-ramp updates at least this often (frames)
+constexpr double kDeckHistorySec = 20.0;      // DJ loops replay from this much of each deck's song
+constexpr double kLateMixSec = 0.02;          // a beatmix started later than this would be out of phase
+constexpr double kLateFadeSec = 2.0;          // the crossfade used instead
 
 struct Command {
-  enum Type { PlayNow, SetNext, ClearNext, Skip } type;
+  enum Type { PlayNow, SetNext, ClearNext, Skip, EnterDj, ExitDj, DjLoad, DjPlay, DjKeyLock, DjLoop, DjSync } type;
   Voice* voice;
+  int deck = 0;
+  double value = 0;
+  VoiceHistory* hist = nullptr;  // EnterDj: deck A's loop history, allocated on the control thread
 };
+
+template <typename T>
+T clamped(T x, T lo, T hi) { return std::isnan(x) ? lo : std::clamp(x, lo, hi); }
 }  // namespace
 
-struct Engine::Impl {
+struct Engine::Impl final : DjHost {
   int rate;
   bool threaded;
   Limiter limiter;
@@ -30,6 +40,7 @@ struct Engine::Impl {
   // audio -> control
   SpscQueue<EngineEvent, 256> rtEvents;
   SpscQueue<Voice*, 64> garbage;
+  SpscQueue<VoiceHistory*, 8> histGarbage;
   // control-originated events
   std::mutex ctrlMu;
   std::deque<EngineEvent> ctrlEvents;
@@ -46,6 +57,11 @@ struct Engine::Impl {
   TrackTiming ctrlNextTiming;
   int ctrlNextKind = -1;
   std::atomic<bool> beatmixAllowed{true};
+  bool ctrlDj = false;  // enterDj sent, DjExited not yet seen
+  struct CtrlDeck {
+    int64_t token = -1;
+    TrackTiming timing;
+  } ctrlDeck[2];
 
   // decode worker
   std::mutex voicesMu;
@@ -59,6 +75,7 @@ struct Engine::Impl {
   struct Fade {
     Voice* v = nullptr;
     int64_t left = 0, total = 0;
+    float start = 1.0f;  // gain the fade starts from
   };
   Fade fades[8];  // fade-outs in progress: rapid skips (or a skip during a mix) fade several songs at once
   // beatmix in progress: mixOut is the outgoing song, cur the incoming one
@@ -78,15 +95,27 @@ struct Engine::Impl {
   int clickGenSeen = 0;
   int64_t nextClick = 0, clickAge = -1;
   std::atomic<int64_t> framesOut{0};
+  // set recording
+  static constexpr double kRecordRingSec = 4.0;
+  StereoRing record;
+  std::atomic<bool> recording{false};
+  std::atomic<int64_t> recordDropped{0};
+  // DJ Mode (audio thread): 0 party, 1 waiting for an auto-mix to end, 2 DJ
+  DjMixer dj;
+  int djMode = 0;
+  VoiceHistory* pendingHist = nullptr;
   float mixBuf[kMaxBlock * 2];
   float voiceBuf[kMaxBlock * 2];
 
-  Impl(int r, bool t) : rate(r), threaded(t), limiter(r) {}
+  Impl(int r, bool t)
+      : rate(r), threaded(t), limiter(r), record(static_cast<size_t>(kRecordRingSec * r)), dj(r, *this) {}
 
   // ---- control side ----
-  Voice* makeVoice(std::unique_ptr<Decoder> d, double gainDb, const EdgeAnalysis& e, int64_t token,
+  Voice* makeVoice(std::unique_ptr<Decoder> d, double gainDb, const TrackTiming& t, int64_t token,
                    double startOffsetSec) {
-    auto* v = new Voice(std::move(d), rate, gainDb, e, token, startOffsetSec);
+    auto* v = new Voice(std::move(d), rate, gainDb, t.edges, token, startOffsetSec);
+    v->grid = t.grid;
+    v->hasGrid = t.hasGrid;
     std::lock_guard<std::mutex> lk(voicesMu);
     live.push_back(v);
     return v;
@@ -98,6 +127,8 @@ struct Engine::Impl {
       live.erase(std::remove(live.begin(), live.end(), v), live.end());
       delete v;
     }
+    VoiceHistory* h = nullptr;
+    while (histGarbage.pop(h)) delete h;
   }
   void send(const Command& c) {
     while (!commands.push(c)) std::this_thread::yield();
@@ -117,24 +148,32 @@ struct Engine::Impl {
   }
 
   // ---- audio side ----
-  void retire(Voice*& v) {
+  void retire(Voice*& v) override {
     if (!v) return;
     while (!garbage.push(v)) {
     }  // capacity 64 >> voices in flight
     v = nullptr;
   }
-  void emit(EngineEvent::Type t, int64_t token) { rtEvents.push({t, token}); }
+  void emit(EngineEvent::Type t, int64_t token) override { rtEvents.push({t, token}); }
+  void fadeOut(Voice*& v, double sec, float fromGain) override { startFade(v, sec, fromGain); }
+  void dropHistory(VoiceHistory*& h) {
+    if (!h) return;
+    while (!histGarbage.push(h)) {
+    }
+    h = nullptr;
+  }
 
-  void startFade(Voice*& from, double sec) {
+  void startFade(Voice*& from, double sec, float startGain = 1.0f) {
     if (!from) return;
-    // free slots sort first; with none free, the quietest fade (lowest left/total gain) is dropped
-    auto gain = [](const Fade& f) { return f.v ? static_cast<double>(f.left) / f.total : -1.0; };
+    // free slots sort first; with none free, the quietest fade (lowest current gain) is dropped
+    auto gain = [](const Fade& f) { return f.v ? f.start * static_cast<double>(f.left) / f.total : -1.0; };
     Fade* slot = std::min_element(std::begin(fades), std::end(fades),
                                   [&](const Fade& a, const Fade& b) { return gain(a) < gain(b); });
     retire(slot->v);
     slot->v = from;
     from = nullptr;
     slot->total = slot->left = std::max<int64_t>(1, static_cast<int64_t>(sec * rate));
+    slot->start = startGain;
   }
 
   // Stop a beatmix in progress (skip / play now): both songs fade out quickly.
@@ -190,6 +229,10 @@ struct Engine::Impl {
     while (commands.pop(c)) {
       switch (c.type) {
         case Command::PlayNow:
+          if (djMode == 2) {
+            retire(c.voice);
+            break;
+          }
           abortMix();
           startFade(cur, kPlayNowFadeSec);
           retire(next);
@@ -197,14 +240,19 @@ struct Engine::Impl {
           promoteNext();
           break;
         case Command::SetNext:
+          if (djMode == 2) {
+            retire(c.voice);
+            break;
+          }
           retire(next);
           next = c.voice;
           if (!cur) promoteNext();  // idle (queue ran dry or skip without next): start now
           break;
         case Command::ClearNext:
-          retire(next);
+          if (djMode != 2) retire(next);
           break;
         case Command::Skip:
+          if (djMode == 2) break;
           if (mixOut) {
             abortMix();
             startFade(cur, kPlayNowFadeSec);
@@ -212,6 +260,39 @@ struct Engine::Impl {
             startFade(cur, kSkipFadeSec);
           }
           if (next) promoteNext();
+          break;
+        case Command::EnterDj:
+          if (djMode != 0) {
+            dropHistory(c.hist);
+            break;
+          }
+          djMode = 1;  // the handoff happens at the first block with no auto-mix in progress
+          pendingHist = c.hist;
+          break;
+        case Command::ExitDj:
+          if (djMode == 1) {  // left before it began: the party never stopped
+            djMode = 0;
+            dropHistory(pendingHist);
+            dj.dropAll();
+            emit(EngineEvent::DjExited, cur ? cur->token() : -1);
+          } else if (djMode == 2 && !dj.exit()) {
+            finishExit(nullptr);
+          }
+          break;
+        case Command::DjLoad:
+          if (djMode == 0) retire(c.voice); else dj.load(c.deck, c.voice);
+          break;
+        case Command::DjPlay:
+          if (djMode != 0) dj.play(c.deck, c.value != 0);
+          break;
+        case Command::DjKeyLock:
+          if (djMode != 0) dj.keyLock(c.deck, c.value != 0);
+          break;
+        case Command::DjLoop:
+          if (djMode != 0) dj.loop(c.deck, static_cast<int>(c.value));
+          break;
+        case Command::DjSync:
+          if (djMode != 0) dj.sync(c.deck);
           break;
       }
     }
@@ -222,7 +303,7 @@ struct Engine::Impl {
       if (!f.v) continue;
       const size_t got = f.v->pull(voiceBuf, static_cast<size_t>(n));
       for (size_t i = 0; i < got; ++i) {
-        const float g = static_cast<float>(std::max<int64_t>(0, f.left - static_cast<int64_t>(i))) / f.total;
+        const float g = f.start * (static_cast<float>(std::max<int64_t>(0, f.left - static_cast<int64_t>(i))) / f.total);
         out[2 * i] += voiceBuf[2 * i] * g;
         out[2 * i + 1] += voiceBuf[2 * i + 1] * g;
       }
@@ -261,7 +342,7 @@ struct Engine::Impl {
     }
   }
 
-  void renderBlock(float* out, int frames) {
+  void renderParty(float* out, int frames) {
     std::memset(out, 0, sizeof(float) * 2 * static_cast<size_t>(frames));
     int done = 0;
     while (done < frames) {
@@ -270,10 +351,13 @@ struct Engine::Impl {
         const TransitionPlan p = planFor(*cur, *next);
         const double until = p.startNextAtSec - cur->positionSec();
         if (until <= 0) {
-          if (p.kind == TransitionKind::Beatmix && next->stretched()) {
+          const bool late = -until > kLateMixSec;  // next song arrived after its start (e.g. a late DJ handback)
+          if (p.kind == TransitionKind::Beatmix && next->stretched() && !late) {
             startMix(p);
           } else {
-            if (p.fadeOutSec > 0) startFade(cur, p.fadeOutSec); else retire(cur);
+            // a missed beatmix can't line up any more: a short crossfade, not a mix out of phase
+            const double fade = p.kind == TransitionKind::Beatmix ? std::min(p.fadeOutSec, kLateFadeSec) : p.fadeOutSec;
+            if (fade > 0) startFade(cur, fade); else retire(cur);
             promoteNext();
           }
           continue;
@@ -329,9 +413,56 @@ struct Engine::Impl {
     }
     position.store(cur ? cur->positionSec() : 0.0);
     if (cur && next) nextTransition.store(planFor(*cur, *next).startNextAtSec);
+  }
+
+  // The party's song moves to deck A between two blocks: nothing is re-read, so there is no gap.
+  void enterDjNow() {
+    Voice* a = cur;
+    cur = nullptr;
+    if (a && !a->hasHistory()) {
+      a->attachHistory(std::unique_ptr<VoiceHistory>(pendingHist));  // nothing freed: a had none
+      pendingHist = nullptr;
+    }
+    dropHistory(pendingHist);
+    retire(next);
+    ramping = false;  // deck A keeps the tempo it has
+    nextTransition.store(-1.0);
+    dj.enter(a);
+    djMode = 2;
+    emit(EngineEvent::DjEntered, a ? a->token() : -1);
+  }
+
+  void finishExit(Voice* v) {
+    djMode = 0;
+    cur = v;
+    emptySent = false;
+    emit(EngineEvent::DjExited, v ? v->token() : -1);
+    if (!v) {
+      emit(EngineEvent::QueueEmpty, 0);
+      emptySent = true;
+    }
+  }
+
+  void renderDj(float* out, int frames) {
+    std::memset(out, 0, sizeof(float) * 2 * static_cast<size_t>(frames));
+    Voice* back = nullptr;
+    const bool handedBack = dj.render(out, frames, voiceBuf, back);
+    mixFading(out, frames);  // party fade-outs in progress at the handoff keep fading
+    position.store(dj.livePosition());
+    if (handedBack) finishExit(back);
+  }
+
+  void renderBlock(float* out, int frames) {
+    if (djMode == 1 && !mixOut) enterDjNow();
+    if (djMode == 2) renderDj(out, frames); else renderParty(out, frames);
     const float mg = masterGain.load();
     for (int i = 0; i < frames * 2; ++i) out[i] *= mg;
     limiter.process(out, frames);
+    if (recording.load(std::memory_order_relaxed)) {
+      const size_t put = record.write(out, static_cast<size_t>(frames));
+      if (put < static_cast<size_t>(frames)) recordDropped.fetch_add(static_cast<int64_t>(frames) - static_cast<int64_t>(put));
+    }
+    dj.publish(djMode);
   }
 };
 
@@ -344,6 +475,11 @@ Engine::~Engine() {
   if (impl_->worker.joinable()) impl_->worker.join();
   std::lock_guard<std::mutex> lk(impl_->voicesMu);
   for (Voice* v : impl_->live) delete v;
+  Command c{};
+  while (impl_->commands.pop(c)) delete c.hist;
+  delete impl_->pendingHist;
+  VoiceHistory* h = nullptr;
+  while (impl_->histGarbage.pop(h)) delete h;
 }
 
 namespace {
@@ -374,7 +510,7 @@ void Engine::playNow(std::unique_ptr<Decoder> d, double gainDb, const TrackTimin
   impl_->ctrlNextToken = -1;
   impl_->ctrlNextKind = -1;
   impl_->nextTransition.store(-1.0);
-  impl_->send({Command::PlayNow, impl_->makeVoice(std::move(d), gainDb, t.edges, token, t.edges.leadingSilenceSec)});
+  impl_->send({Command::PlayNow, impl_->makeVoice(std::move(d), gainDb, t, token, t.edges.leadingSilenceSec)});
 }
 
 void Engine::setNext(std::unique_ptr<Decoder> d, double gainDb, const TrackTiming& t, int64_t token) {
@@ -386,7 +522,7 @@ void Engine::setNext(std::unique_ptr<Decoder> d, double gainDb, const TrackTimin
   }
   const TransitionPlan p = planTransition(impl_->ctrlCurTiming, t, impl_->beatmixAllowed.load());
   const bool beatmix = p.kind == TransitionKind::Beatmix && impl_->ctrlCurToken >= 0;
-  Voice* v = impl_->makeVoice(std::move(d), gainDb, t.edges, token,
+  Voice* v = impl_->makeVoice(std::move(d), gainDb, t, token,
                               beatmix ? p.nextStartOffsetSec : t.edges.leadingSilenceSec);
   if (beatmix) v->enableStretch();
   v->plannedAfterToken = impl_->ctrlCurToken;
@@ -470,11 +606,78 @@ void Engine::render(float* out, int frames) {
         if (v) v->fill();
       for (auto& f : m.fades)
         if (f.v) f.v->fill();
+      for (int d = 0; d < 2; ++d)
+        if (Voice* v = m.dj.voice(d)) v->fill();
     }
     m.renderBlock(out + 2 * done, n);
     done += n;
   }
 }
+
+void Engine::enterDj() {
+  if (impl_->ctrlDj) return;
+  impl_->collectGarbage();
+  impl_->ctrlDj = true;
+  impl_->ctrlDeck[0].token = impl_->ctrlDeck[1].token = -1;
+  impl_->dj.reset();
+  impl_->send({Command::EnterDj, nullptr, 0, 0, Voice::makeHistory(kDeckHistorySec, impl_->rate).release()});
+}
+
+void Engine::exitDj() { impl_->send({Command::ExitDj, nullptr}); }
+
+void Engine::djLoad(int deck, std::unique_ptr<Decoder> d, double gainDb, const TrackTiming& t, int64_t token,
+                    double startSec) {
+  impl_->collectGarbage();
+  if (!d) {
+    impl_->ctrlEvent(EngineEvent::TrackFailed, token);
+    return;
+  }
+  if (deck != 0 && deck != 1) return;
+  Voice* v = impl_->makeVoice(std::move(d), gainDb, t, token, std::max(0.0, startSec));
+  v->enableStretch();
+  v->enableHistory(kDeckHistorySec);
+  impl_->ctrlDeck[deck] = {token, t};
+  impl_->send({Command::DjLoad, v, deck});
+}
+
+void Engine::djPlay(int deck, bool playing) {
+  if (deck == 0 || deck == 1) impl_->send({Command::DjPlay, nullptr, deck, playing ? 1.0 : 0.0});
+}
+
+void Engine::djSetKeyLock(int deck, bool on) {
+  if (deck == 0 || deck == 1) impl_->send({Command::DjKeyLock, nullptr, deck, on ? 1.0 : 0.0});
+}
+
+void Engine::djSetFader(int deck, float level) {
+  if (deck == 0 || deck == 1) impl_->dj.fader[deck].store(clamped(level, 0.0f, 1.0f));
+}
+
+void Engine::djSetCrossfader(float x) { impl_->dj.xfader.store(clamped(x, 0.0f, 1.0f)); }
+
+void Engine::djSetEq(int deck, float low, float mid, float high) {
+  if (deck != 0 && deck != 1) return;
+  const float g[3] = {low, mid, high};
+  for (int b = 0; b < 3; ++b) impl_->dj.eq[deck][b].store(clamped(g[b], 0.0f, 2.0f));
+}
+
+void Engine::djSetPitch(int deck, double ratio) {
+  if (deck == 0 || deck == 1) impl_->dj.pitch[deck].store(clamped(ratio, 0.84, 1.16));
+}
+
+void Engine::djBend(int deck, int dir) {
+  if (deck == 0 || deck == 1) impl_->dj.bend[deck].store(std::clamp(dir, -1, 1));
+}
+
+void Engine::djSetLoop(int deck, int beats) {
+  const bool size = beats == 0 || beats == 4 || beats == 8 || beats == 16;
+  if ((deck == 0 || deck == 1) && size) impl_->send({Command::DjLoop, nullptr, deck, static_cast<double>(beats)});
+}
+
+void Engine::djSync(int deck) {
+  if (deck == 0 || deck == 1) impl_->send({Command::DjSync, nullptr, deck});
+}
+
+DjStatus Engine::djStatus() const { return impl_->dj.status(); }
 
 void Engine::startClicks(double bpm) {
   int64_t f;
@@ -497,6 +700,22 @@ int Engine::clickFrames(int64_t* out, int max) {
   return n;
 }
 
+void Engine::startRecording() {
+  float scratch[256 * 2];
+  while (impl_->record.read(scratch, 256) > 0) {
+  }
+  impl_->recordDropped.store(0);
+  impl_->recording.store(true);
+}
+
+void Engine::stopRecording() { impl_->recording.store(false); }
+
+int Engine::recordedFrames(float* out, int max) {
+  return max > 0 ? static_cast<int>(impl_->record.read(out, static_cast<size_t>(max))) : 0;
+}
+
+int64_t Engine::recordDroppedFrames() const { return impl_->recordDropped.load(); }
+
 int64_t Engine::framesRendered() const { return impl_->framesOut.load(std::memory_order_acquire); }
 
 bool Engine::pollEvent(EngineEvent& ev) {
@@ -510,6 +729,23 @@ bool Engine::pollEvent(EngineEvent& ev) {
     }
   }
   if (!impl_->rtEvents.pop(ev)) return false;
+  if (ev.type == EngineEvent::DjEntered && ev.token >= 0 && ev.token == impl_->ctrlCurToken)
+    impl_->ctrlDeck[0] = {ev.token, impl_->ctrlCurTiming};
+  if (ev.type == EngineEvent::DjExited) {  // the live deck is the party's current song now
+    impl_->ctrlDj = false;
+    for (const auto& k : impl_->ctrlDeck)
+      if (k.token >= 0 && k.token == ev.token) {
+        impl_->ctrlCurTiming = k.timing;
+        impl_->ctrlCurToken = k.token;
+        impl_->ctrlNextToken = -1;
+        impl_->ctrlNextKind = -1;
+      }
+    if (ev.token < 0) {
+      impl_->ctrlCurToken = -1;
+      impl_->ctrlNextToken = -1;
+      impl_->ctrlNextKind = -1;
+    }
+  }
   if (ev.type == EngineEvent::TrackStarted && ev.token == impl_->ctrlNextToken) {
     impl_->ctrlCurTiming = impl_->ctrlNextTiming;
     impl_->ctrlCurToken = ev.token;

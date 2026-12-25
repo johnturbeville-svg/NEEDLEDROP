@@ -11,6 +11,7 @@ import com.needledrop.domain.PlayOrder
 import com.needledrop.domain.Track
 import com.needledrop.domain.VolumeSettings
 import com.needledrop.domain.engine.Chord
+import com.needledrop.domain.engine.DjStatus
 import com.needledrop.engine.NativeEngine
 import com.needledrop.library.FileAccess
 import com.needledrop.library.LibraryRepository
@@ -64,6 +65,8 @@ data class PartyUiState(
     val music: NowPlayingMusic? = null,
     /** Planned transition into [next]: 0 cold, 1 fade, 2 beatmix, -1 none. */
     val nextKind: Int = -1,
+    /** Seconds recorded so far while a set recording runs (it outlives DJ Mode), else null. */
+    val recordingSec: Int? = null,
 )
 
 /**
@@ -75,7 +78,7 @@ class PartyController(
     private val library: LibraryRepository,
     files: FileAccess,
     val settings: PrefsSettingsStore,
-) {
+) : DjControls {
     private val thread = Executors.newSingleThreadExecutor { Thread(it, "needledrop-player") }.asCoroutineDispatcher()
     private val scope = CoroutineScope(SupervisorJob() + thread)
     private val am = context.getSystemService(AudioManager::class.java)
@@ -95,6 +98,16 @@ class PartyController(
     private var outputDevice: Pair<Int, android.media.AudioDeviceInfo?> = 0 to null
     private val queue = PartyQueue({ tracks }, { playlists }, Random.Default)
     private val player by lazy { PartyPlayer(engine, LibraryTrackAccess(library, files), queue, settings) }
+    private val dj by lazy {
+        DjSession(engine, LibraryTrackAccess(library, files), queue, settings, latencyMs = { _state.value.displayLatencyMs },
+            nowMs = { android.os.SystemClock.elapsedRealtime() }, onExit = { player.resumeAfterDj(it) })
+    }
+    private val recorder by lazy { SetRecorder(context, engine) }
+    private fun djActive() = engineCreated && dj.active
+    private fun recording() = engineCreated && recorder.recording
+    @Volatile private var mix = DjMix()
+    private val _dj = MutableStateFlow(DjUiState())
+    val djState: StateFlow<DjUiState> = _dj
 
     private val _state = MutableStateFlow(PartyUiState(volume = settings.volume, partyBoost = settings.partyBoost, beatmix = settings.beatmix))
     val state: StateFlow<PartyUiState> = _state
@@ -113,7 +126,7 @@ class PartyController(
         scope.launch {
             while (isActive) {
                 if (_state.value.active) {
-                    player.pump()
+                    if (dj.active) { dj.pump(engine.pollEvents()); publishDj() } else player.pump()
                     publish()
                 }
                 if (engineCreated) { syncOutput(); refreshLatency() }
@@ -125,7 +138,7 @@ class PartyController(
     /** Audio output runs only while playing (or briefly paused), so an idle party doesn't drain the battery. */
     private fun syncOutput() {
         val now = android.os.SystemClock.elapsedRealtime()
-        if (player.state == PartyPlayer.State.PLAYING || calibrating) {
+        if (player.state == PartyPlayer.State.PLAYING || calibrating || dj.active) {
             outputIdleSinceMs = 0
             if (!outputOn && now - lastOutputAttemptMs >= 1000) {  // retry once a second if the device refused
                 lastOutputAttemptMs = now
@@ -226,6 +239,7 @@ class PartyController(
             dndOn = dnd.enabled.value,
             music = currentMusic(),
             nextKind = if (_state.value.active) engine.nextTransitionKind() else -1,
+            recordingSec = if (recording()) recorder.elapsedSec else null,
         )
         val active = _state.value.active
         if (wasActive && !active) partyOver()
@@ -234,6 +248,7 @@ class PartyController(
 
     /** The music ran out: give the phone back (alerts and audio focus). */
     private fun partyOver() {
+        if (recording()) recorder.stop()
         dnd.disable()
         am.abandonAudioFocusRequest(focusRequest)
     }
@@ -271,12 +286,14 @@ class PartyController(
         sessionController = androidx.media3.session.MediaController.Builder(context, token).buildAsync()
     }
 
-    fun togglePause() = scope.launch {
-        if (player.state == PartyPlayer.State.PLAYING) player.pause() else if (focusGranted()) player.resume()
-        publish()
+    override fun togglePause() {
+        scope.launch {
+            if (player.state == PartyPlayer.State.PLAYING) player.pause() else if (focusGranted()) player.resume()
+            publish()
+        }
     }
 
-    fun skip() = scope.launch { player.skip(); publish() }
+    fun skip() = scope.launch { if (!djActive()) player.skip(); publish() }  // the decks own the music in DJ Mode
     /** Bluetooth speaker gone: silence at once, from the caller's thread, so nothing plays out of the phone. */
     fun becomingNoisy(): Job {
         if (_state.value.active) pauseNow()
@@ -304,12 +321,82 @@ class PartyController(
         return ok
     }
 
+    private fun publishDj() {
+        _dj.value = dj.state.value.copy(recording = recording(), recordingSec = if (recording()) recorder.elapsedSec else 0,
+            recordingGap = recording() && recorder.hadGap, recordingError = engineCreated && recorder.failed, mix = mix)
+    }
+
+    private fun setMix(m: DjMix) {
+        mix = m
+        _dj.value = _dj.value.copy(mix = m)
+    }
+
+    /** Fader, crossfader and play touches stand the safety net down. */
+    private fun touch() = scope.launch { dj.touch(); publishDj() }
+
+    fun enterDj() {
+        mix = DjMix()
+        _dj.value = DjUiState(mode = DjStatus.ENTERING)  // at once, so the screen doesn't see the old PARTY state
+        scope.launch {
+            if (player.state == PartyPlayer.State.PAUSED && focusGranted()) player.resume()
+            dj.enter()
+            publishDj()
+        }
+    }
+
+    /** Auto: the live deck carries on as the party's song. */
+    fun exitDj() = scope.launch { dj.exit(); publishDj() }
+
+    // Continuous controls are lock-free engine parameters: set them straight from the UI thread.
+    override fun djFader(deck: Int, level: Float) {
+        engine.djSetFader(deck, level)
+        setMix(mix.copy(fader = mix.fader.with(deck, level)))
+        touch()
+    }
+
+    override fun djCrossfader(x: Float) {
+        engine.djSetCrossfader(x)
+        setMix(mix.copy(xfader = x))
+        touch()
+    }
+
+    override fun djEq(deck: Int, band: Int, value: Float) {
+        val eq = mix.eq[deck].with(band, value)
+        engine.djSetEq(deck, eq[0], eq[1], eq[2])
+        setMix(mix.copy(eq = mix.eq.with(deck, eq)))
+    }
+
+    override fun djPitch(deck: Int, ratio: Double) = engine.djSetPitch(deck, ratio)
+    override fun djPitchRange(deck: Int, percent: Int) = setMix(mix.copy(pitchRange = mix.pitchRange.with(deck, percent)))
+    override fun djBend(deck: Int, dir: Int) = engine.djBend(deck, dir)
+
+    // Discrete actions are engine commands (one producer): the player thread sends them.
+    override fun djPlay(deck: Int, on: Boolean) { scope.launch { engine.djPlay(deck, on); dj.touch(); publishDj() } }
+    override fun djKeyLock(deck: Int, on: Boolean) {
+        setMix(mix.copy(keyLock = mix.keyLock.with(deck, on)))
+        scope.launch { engine.djSetKeyLock(deck, on) }
+    }
+    override fun djLoop(deck: Int, beats: Int) { scope.launch { engine.djSetLoop(deck, beats) } }
+    override fun djSync(deck: Int) { scope.launch { engine.djSync(deck) } }
+    fun djLoad(deck: Int, t: Track) = scope.launch { dj.loadFromLibrary(deck, t); publishDj(); publish() }
+    override fun djBackToStart(deck: Int) { scope.launch { dj.backToStart(deck); publishDj() } }
+
+    override fun toggleRecording() {
+        scope.launch {
+            if (recorder.recording) recorder.stop() else recorder.start()
+            publishDj()
+            publish()
+        }
+    }
+
     companion object {
         private const val OUTPUT_IDLE_STOP_MS = 30_000L
+        private fun <T> List<T>.with(i: Int, v: T) = toMutableList().also { it[i] = v }
     }
 
     fun endSession() = scope.launch {
         player.pause()
+        if (recording()) recorder.stop()
         dnd.disable()
         am.abandonAudioFocusRequest(focusRequest)
         publish()

@@ -1,0 +1,244 @@
+package com.needledrop.playback
+
+import com.needledrop.domain.PartyQueue
+import com.needledrop.domain.SafetyNet
+import com.needledrop.domain.Track
+import com.needledrop.domain.engine.DeckStatus
+import com.needledrop.domain.engine.DjApi
+import com.needledrop.domain.engine.DjStatus
+import com.needledrop.domain.engine.EngineEvent
+import com.needledrop.engine.NativeEngine
+import com.needledrop.library.AnalysisEntity
+import com.needledrop.library.MusicAnalysisEntity
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlin.math.ceil
+
+data class DeckUi(val track: Track?, val status: DeckStatus, val music: MusicAnalysisEntity?, val waveform: FloatArray?,
+                  val cueSec: Double)
+
+/** What the DJ screen can do (PartyController); an interface so the screen can be tested. */
+interface DjControls {
+    fun djPlay(deck: Int, on: Boolean)
+    fun djBackToStart(deck: Int)
+    fun djSync(deck: Int)
+    fun djPitch(deck: Int, ratio: Double)
+    fun djPitchRange(deck: Int, percent: Int)
+    fun djBend(deck: Int, dir: Int)
+    fun djKeyLock(deck: Int, on: Boolean)
+    fun djLoop(deck: Int, beats: Int)
+    fun djEq(deck: Int, band: Int, value: Float)
+    fun djFader(deck: Int, level: Float)
+    fun djCrossfader(x: Float)
+    fun toggleRecording()
+    fun togglePause()
+}
+
+/** Mixer positions as last set from the screen; the engine resets them on entry (A up, B down, crossfader at A, EQ flat). */
+data class DjMix(
+    val fader: List<Float> = listOf(1f, 0f),
+    val xfader: Float = 0f,
+    val eq: List<List<Float>> = List(2) { listOf(1f, 1f, 1f) },  // low, mid, high: 0 = kill, 1 = flat, 2 = +6 dB
+    val pitchRange: List<Int> = listOf(8, 8),
+    val keyLock: List<Boolean> = listOf(true, true),
+)
+
+data class DjUiState(
+    val mode: Int = DjStatus.PARTY,
+    val decks: List<DeckUi> = emptyList(),
+    val countdownSec: Int? = null,
+    val recording: Boolean = false,
+    val recordingSec: Int = 0,
+    val recordingGap: Boolean = false,
+    /** The last recording hit an error and stopped by itself (what it had is kept). */
+    val recordingError: Boolean = false,
+    val mix: DjMix = DjMix(),
+)
+
+/**
+ * DJ Mode glue: keeps both decks loaded from the party queue (or the library), keeps queue.current on the live
+ * deck's song, and runs the safety net. While [active], call [pump] with the engine's events every ~50 ms.
+ * [onExit] runs when the engine has handed the party back (token of the song it carries on with, or -1).
+ */
+class DjSession(
+    private val engine: DjApi,
+    private val access: TrackAccess,
+    private val queue: PartyQueue,
+    private val settings: SettingsStore,
+    private val latencyMs: () -> Int,
+    private val nowMs: () -> Long,
+    private val computeGainDb: (Double, Double) -> Double = NativeEngine::computeGainDb,
+    private val onExit: suspend (liveToken: Long) -> Unit = {},
+) {
+    private class Slot(val track: Track, val analysis: AnalysisEntity, val music: MusicAnalysisEntity?,
+                       val waveform: FloatArray?, val cueSec: Double)
+
+    private val _state = MutableStateFlow(DjUiState())
+    val state: StateFlow<DjUiState> = _state
+
+    /** From [enter] until the engine reports DJ Mode over. */
+    var active = false
+        private set
+    private var exiting = false
+    private val slots = arrayOfNulls<Slot>(2)
+    private var status = DjStatus(DjStatus.PARTY, List(2) { EMPTY })
+    private var net = SafetyNet()
+    // Loads suspend (analysis, file, waveform); one operation at a time so a library pick can't race an auto-load.
+    private val lock = Mutex()
+
+    suspend fun enter() = lock.withLock {
+        if (active) return@withLock
+        active = true
+        exiting = false
+        net = SafetyNet()
+        slots.fill(null)
+        status = DjStatus(DjStatus.ENTERING, List(2) { EMPTY })
+        engine.enterDj()
+        publish(null)
+    }
+
+    /** Auto: the live deck's song becomes the queue's current, then the engine hands it to the party. */
+    suspend fun exit() = lock.withLock { exitLocked() }
+
+    private fun exitLocked() {
+        if (!active || exiting) return
+        exiting = true
+        val live = engine.djStatus().decks.indexOfFirst { it.live }
+        if (live >= 0) slots[live]?.track?.let(::makeCurrent)
+        engine.exitDj()
+    }
+
+    suspend fun pump(events: List<EngineEvent>) = lock.withLock {
+        for (ev in events) when (ev) {
+            is EngineEvent.DjEntered -> lookup(ev.token)?.let { slots[0] = slotFor(it) }  // already playing
+            is EngineEvent.DeckDone -> {
+                clear(ev.token)
+                if (ev.token == queue.current?.id) queue.advance() else queue.discard(ev.token)
+            }
+            is EngineEvent.TrackFailed -> {
+                clear(ev.token)
+                queue.discard(ev.token)
+            }
+            is EngineEvent.TrackStarted -> lookup(ev.token)?.let(::makeCurrent)  // an auto-mix ending before the handoff
+            is EngineEvent.DjExited -> {
+                active = false
+                exiting = false
+                slots.fill(null)
+                onExit(ev.token)
+            }
+            is EngineEvent.NeedNext, is EngineEvent.QueueEmpty -> Unit  // the party's, after DjExited
+        }
+        if (!active) {
+            _state.value = DjUiState()
+            return@withLock
+        }
+        status = engine.djStatus()
+        val djing = status.mode == DjStatus.DJ && !exiting
+        // the engine's token, not the slot, says a deck is empty: a handoff can land between the event poll and
+        // the status read, leaving deck A playing with no slot yet
+        if (djing) for (d in 0..1) if (slots[d] == null && status.decks[d].token < 0) autoLoad(d)
+        val action = if (djing) net.update(nowMs(), liveRemainingSec(), otherAudible()) else SafetyNet.Action.None
+        if (action == SafetyNet.Action.Auto) exitLocked()
+        publish((action as? SafetyNet.Action.Countdown)?.sec)
+    }
+
+    /** Plays [track] next and loads it onto [deck]; refused while that deck plays. */
+    suspend fun loadFromLibrary(deck: Int, track: Track): Boolean = lock.withLock {
+        if (!active || exiting || deck !in 0..1 || status.decks[deck].playing) return@withLock false
+        queue.playNext(track)
+        load(deck, track).also { publish(_state.value.countdownSec) }
+    }
+
+    /** Reloads a stopped deck's song at its cue point. */
+    suspend fun backToStart(deck: Int) = lock.withLock {
+        val slot = slots.getOrNull(deck) ?: return@withLock
+        if (!exiting && !status.decks[deck].playing) load(deck, slot.track)
+    }
+
+    /** Any fader, crossfader or play touch: the safety net stands down for 30 s. */
+    fun touch() {
+        net.touched(nowMs())
+        publish(null)
+    }
+
+    private suspend fun autoLoad(d: Int) {
+        repeat(MAX_ATTEMPTS) {
+            // the queue's current when no deck has it (its deck was cleared), else the next song
+            val t = listOfNotNull(queue.current, queue.peekNext())
+                .firstOrNull { c -> slots.none { it?.track?.id == c.id } && status.decks.none { it.token == c.id } } ?: return
+            if (load(d, t)) return
+            if (t.id == queue.current?.id) queue.advance() else queue.discard(t.id)
+        }
+    }
+
+    /** Loads at the cue point plus the speaker delay, so a deck started on the beat heard lands on it. */
+    private suspend fun load(d: Int, t: Track): Boolean {
+        val p = access.prepare(t, queue) { computeGainDb(it, settings.targetLufs()) } ?: return false
+        val cue = cueSec(p.analysis, p.music)
+        if (!engine.djLoad(d, p.fd, p.ext, p.gainDb, p.edges, t.id, cue + latencyMs() / 1000.0)) return false
+        slots[d] = Slot(t, p.analysis, p.music, access.zoomWaveform(t), cue)
+        return true
+    }
+
+    private suspend fun slotFor(t: Track): Slot? {
+        val a = access.analysisFor(t.id) ?: return null
+        val m = access.musicFor(t.id)?.takeIf { !it.failed && it.bpm > 0 }
+        return Slot(t, a, m, access.zoomWaveform(t), cueSec(a, m))
+    }
+
+    private fun clear(token: Long) {
+        for (d in 0..1) if (slots[d]?.track?.id == token) slots[d] = null
+    }
+
+    private fun lookup(token: Long): Track? =
+        (listOfNotNull(queue.current, queue.peekNext()) + queue.upNext + slots.mapNotNull { it?.track }).firstOrNull { it.id == token }
+
+    private fun makeCurrent(t: Track) {
+        if (queue.current?.id == t.id) return
+        if (queue.peekNext()?.id != t.id) queue.playNext(t)
+        queue.advance()
+    }
+
+    /** Output seconds left in the live song; null with no live deck or while it loops (no end in sight). */
+    private fun liveRemainingSec(): Double? {
+        val d = status.decks.indexOfFirst { it.live }.takeIf { it >= 0 } ?: return null
+        val s = status.decks[d]
+        val slot = slots[d] ?: return null
+        if (s.loopBeats > 0) return null
+        return (slot.analysis.endOfAudioSec - s.positionSec) / s.speed
+    }
+
+    private fun otherAudible(): Boolean {
+        val live = status.decks.indexOfFirst { it.live }.takeIf { it >= 0 } ?: return false
+        val o = status.decks[1 - live]
+        return o.playing && o.gain >= SILENT_GAIN
+    }
+
+    private fun publish(countdown: Int?) {
+        _state.value = _state.value.copy(
+            mode = status.mode,
+            decks = List(2) { d -> slots[d].let { s -> DeckUi(s?.track, status.decks[d], s?.music, s?.waveform, s?.cueSec ?: 0.0) } },
+            countdownSec = countdown,
+        )
+    }
+
+    companion object {
+        const val WAVEFORM_POINTS_PER_SEC = 100
+        private const val SILENT_GAIN = 0.01  // -40 dB, as the engine counts it
+        private const val MAX_ATTEMPTS = 25
+        private val EMPTY = DeckStatus(-1, 0.0, 1.0, 0.0, false, false, false, false, 0)
+
+        /** "Back to start": the first confident downbeat after the leading silence, else the first beat, else the silence's end. */
+        fun cueSec(a: AnalysisEntity, m: MusicAnalysisEntity?): Double {
+            val lead = a.leadingSilenceSec
+            if (m == null || m.failed || m.bpm <= 0) return lead
+            val beat = 60.0 / m.bpm
+            var k = ceil((lead - m.firstBeatSec) / beat - 1e-9).coerceAtLeast(0.0).toInt()
+            val phase = m.downbeatPhase ?: -1
+            if (phase in 0..3) while (k % 4 != phase) k++
+            return m.firstBeatSec + k * beat
+        }
+    }
+}

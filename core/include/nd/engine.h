@@ -18,8 +18,21 @@ namespace nd {
 class Voice;
 
 struct EngineEvent {
-  enum Type { TrackStarted, NeedNext, TrackFailed, QueueEmpty } type;
+  enum Type { TrackStarted, NeedNext, TrackFailed, QueueEmpty, DeckDone, DjEntered, DjExited } type;
   int64_t token;
+};
+
+struct DeckStatus {
+  int64_t token = -1;  // -1 = empty deck
+  double positionSec = 0, speed = 1;
+  double gain = 0;  // effective gain: fader^2 x crossfader (EQ not counted)
+  bool playing = false, live = false, everLive = false;
+  bool stretched = false;  // pitch, bend, key lock and sync apply (false for the song taken from the party)
+  int loopBeats = 0;
+};
+struct DjStatus {
+  int mode = 0;  // 0 party, 1 entering (waiting for an auto-mix to finish), 2 DJ
+  DeckStatus deck[2];
 };
 
 // Two-voice party engine. Control methods are called from one control thread;
@@ -55,6 +68,40 @@ class Engine {
   // Output-frame index of each click rendered since startClicks, oldest first; returns how many were written.
   int clickFrames(int64_t* out, int max);
   int64_t framesRendered() const;  // total output frames rendered (audio clock)
+  // Set recording: the final output (after the limiter) is copied into a 4 s ring the control side drains.
+  // A full ring drops audio from the recording, never blocks the audio thread.
+  void startRecording();
+  void stopRecording();
+  int recordedFrames(float* outStereo, int maxFrames);  // drains up to maxFrames; returns how many
+  int64_t recordDroppedFrames() const;                  // since startRecording
+
+  // DJ Mode. Entering moves the playing song onto deck A with no gap (after an auto-mix in progress) and
+  // retires the party's next; on entry deck A's fader is up, deck B's down, the crossfader on A, EQ flat.
+  // While in DJ Mode, playNow / setNext / skip / clearNext do nothing (their voice is retired).
+  void enterDj();
+  // Auto: over 1.5 s the live deck glides to full gain and flat EQ and the other deck fades out; then the
+  // live deck becomes the party's current song and DjExited(token) is emitted (DjExited(-1) then
+  // QueueEmpty(0) when no deck has a song).
+  void exitDj();
+  // A null decoder emits TrackFailed(token) only. Loading onto a playing audible deck fades the old song.
+  void djLoad(int deck, std::unique_ptr<Decoder> d, double gainDb, const TrackTiming& t, int64_t token,
+              double startSec);
+  void djPlay(int deck, bool playing);
+  // Parameters: lock-free, never queued, read by the audio thread every block.
+  void djSetFader(int deck, float level01);
+  void djSetCrossfader(float x01);
+  void djSetEq(int deck, float low, float mid, float high);  // linear 0..2 (0 = kill)
+  void djSetPitch(int deck, double ratio);                   // clamped to [0.84, 1.16]
+  void djBend(int deck, int dir);                            // -1, 0, +1: speed x (1 + dir * 0.04)
+  void djSetKeyLock(int deck, bool on);
+  // Loop of 0 (off), 4, 8 or 16 beats from the nearest beat (the next one if the nearest is older than the
+  // deck's 20 s history); while looping, a new size keeps the loop's start when it can. No-op without a grid.
+  void djSetLoop(int deck, int beats);
+  // Matches the deck's tempo to the other deck's effective tempo (clamped to the pitch range) and its beats
+  // (bars when both downbeats are confident): a playing deck bends at 4% until aligned; a stopped deck starts
+  // on the other deck's matching beat (bar) when next played. No-op without both grids or on the taken song.
+  void djSync(int deck);
+  DjStatus djStatus() const;  // snapshot published once per render block
 
   void render(float* outStereo, int frames);  // real-time safe when threaded
   bool pollEvent(EngineEvent& ev);

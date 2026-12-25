@@ -1,0 +1,197 @@
+package com.needledrop.playback
+
+import com.needledrop.domain.PartyQueue
+import com.needledrop.domain.PlayOrder
+import com.needledrop.domain.Track
+import com.needledrop.domain.engine.DeckStatus
+import com.needledrop.domain.engine.DjApi
+import com.needledrop.domain.engine.DjStatus
+import com.needledrop.domain.engine.Edges
+import com.needledrop.domain.engine.EngineEvent
+import com.needledrop.library.AnalysisEntity
+import com.needledrop.library.MusicAnalysisEntity
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.advanceUntilIdle
+import kotlinx.coroutines.test.runTest
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import kotlin.random.Random
+
+class FakeDjEngine : DjApi {
+    data class Load(val deck: Int, val token: Long, val startSec: Double, val edges: Edges)
+    val loads = mutableListOf<Load>()
+    var entered = 0
+    var exited = 0
+    var status = DjStatus(DjStatus.DJ, List(2) { deck(-1) })
+    override fun enterDj() { entered++ }
+    override fun exitDj() { exited++ }
+    override fun djLoad(deck: Int, fd: Int, ext: String, gainDb: Double, edges: Edges, token: Long, startSec: Double) =
+        true.also { loads += Load(deck, token, startSec, edges) }
+    override fun djPlay(deck: Int, on: Boolean) {}
+    override fun djSetFader(deck: Int, level: Float) {}
+    override fun djSetCrossfader(x: Float) {}
+    override fun djSetEq(deck: Int, low: Float, mid: Float, high: Float) {}
+    override fun djSetPitch(deck: Int, ratio: Double) {}
+    override fun djBend(deck: Int, dir: Int) {}
+    override fun djSetKeyLock(deck: Int, on: Boolean) {}
+    override fun djSetLoop(deck: Int, beats: Int) {}
+    override fun djSync(deck: Int) {}
+    override fun djStatus() = status
+    override fun startRecording() {}
+    override fun stopRecording() {}
+    override fun recordedFrames(maxFrames: Int) = FloatArray(0)
+    override fun recordDroppedFrames() = 0L
+}
+
+fun deck(token: Long, pos: Double = 0.0, playing: Boolean = false, live: Boolean = false, gain: Double = 0.0, loop: Int = 0) =
+    DeckStatus(token, pos, 1.0, gain, playing, live, live, true, loop)
+
+class DjSessionTest {
+    private val lib = (1L..10L).map { Track(it, "u$it", "S$it", "A", "Al", 1980, "Rock", 200_000, it, true) }
+    private val queue = PartyQueue({ lib }, { emptyMap() }, Random(1))
+    private val engine = FakeDjEngine()
+    private val access = FakeAccess().apply { lib.forEach { analyses[it.id] = analysis(it.id) } }  // lead 0.5, end 199
+    private var now = 0L
+    private var exitedWith: Long? = null
+    private val dj = DjSession(engine, access, queue, FakeSettings(), latencyMs = { 150 }, nowMs = { now },
+        computeGainDb = { lufs, target -> target - lufs }, onExit = { exitedWith = it })
+
+    /** Party playing song 1 (next 2), DJ Mode entered with it on deck A. */
+    private suspend fun entered() {
+        queue.start(PlayOrder.ByDateAdded(false))
+        dj.enter()
+        engine.status = DjStatus(DjStatus.DJ, listOf(deck(1, 10.0, playing = true, live = true, gain = 1.0), deck(-1)))
+        dj.pump(listOf(EngineEvent.DjEntered(1)))
+    }
+
+    @Test
+    fun enterLoadsNextOnDeckB() = runTest {
+        entered()
+        assertEquals(1, engine.entered)
+        val l = engine.loads.single()
+        assertEquals(1, l.deck)
+        assertEquals(2L, l.token)
+        assertEquals(0.5 + 0.15, l.startSec, 1e-9)
+        assertEquals(1L, dj.state.value.decks[0].track?.id)
+        assertEquals(2L, dj.state.value.decks[1].track?.id)
+    }
+
+    @Test
+    fun autoLoadNeverReplacesAPlayingDeck() = runTest {
+        queue.start(PlayOrder.ByDateAdded(false))
+        dj.enter()
+        // the handoff landed after this pump's events were polled: deck A plays song 1, DjEntered comes next time
+        engine.status = DjStatus(DjStatus.DJ, listOf(deck(1, 10.0, playing = true, live = true, gain = 1.0), deck(-1)))
+        dj.pump(emptyList())
+        assertTrue(engine.loads.none { it.deck == 0 })
+        assertEquals(2L, engine.loads.single().token)
+    }
+
+    @Test
+    fun cueIsFirstConfidentDownbeat() {
+        val a = AnalysisEntity(1, failed = false, leadingSilenceSec = 1.0, endOfAudioSec = 100.0)
+        fun m(phase: Int) = MusicAnalysisEntity(1, failed = false, bpm = 120.0, firstBeatSec = 0.2, steadiness = 0.9, downbeatPhase = phase)
+        assertEquals(1.7, DjSession.cueSec(a, m(3)), 1e-9)
+        assertEquals(1.2, DjSession.cueSec(a, m(-1)), 1e-9)
+        assertEquals(1.0, DjSession.cueSec(a, null), 1e-9)
+    }
+
+    @Test
+    fun deckDoneAdvancesQueueAndReloads() = runTest {
+        entered()
+        engine.status = DjStatus(DjStatus.DJ, listOf(deck(-1), deck(2, 30.0, playing = true, live = true, gain = 1.0)))
+        dj.pump(listOf(EngineEvent.DeckDone(1)))
+        assertEquals(2L, queue.current?.id)
+        assertEquals(FakeDjEngine.Load(0, 3, 0.65, engine.loads.last().edges), engine.loads.last())
+    }
+
+    @Test
+    fun libraryPickReplacesIdleDeck() = runTest {
+        entered()
+        assertTrue(dj.loadFromLibrary(1, lib[6]))
+        assertEquals(7L, queue.upNext.first().id)
+        assertEquals(2L, queue.upNext[1].id)
+        assertEquals(7L, engine.loads.last().token)
+        assertEquals(1, engine.loads.last().deck)
+        engine.status = DjStatus(DjStatus.DJ, listOf(deck(1, 12.0, playing = true, live = true, gain = 1.0), deck(7, 1.0, playing = true)))
+        dj.pump(emptyList())
+        assertFalse(dj.loadFromLibrary(1, lib[7]))
+        assertEquals(7L, engine.loads.last().token)
+    }
+
+    @Test
+    fun libraryPickWaitsForAutoLoad() = runTest {
+        entered()
+        val gate = CompletableDeferred<FloatArray?>()
+        var first = true
+        access.zoom = { if (first) { first = false; gate.await() } else null }
+        engine.status = DjStatus(DjStatus.DJ, listOf(deck(-1), deck(2, 30.0, playing = true, live = true, gain = 1.0)))
+        launch { dj.pump(listOf(EngineEvent.DeckDone(1))) }  // auto-loads deck A, held at its waveform
+        advanceUntilIdle()
+        launch { dj.loadFromLibrary(0, lib[6]) }
+        advanceUntilIdle()
+        gate.complete(null)
+        advanceUntilIdle()
+        assertEquals(engine.loads.last { it.deck == 0 }.token, dj.state.value.decks[0].track?.id)
+    }
+
+    @Test
+    fun unreadableAutoLoadIsSkipped() = runTest {
+        access.unopenable += 2L
+        entered()
+        assertEquals(3L, engine.loads.single().token)
+        assertTrue(queue.upNext.none { it.id == 2L })
+    }
+
+    @Test
+    fun gridlessTrackLoadsWithoutGrid() = runTest {
+        entered()
+        val b = dj.state.value.decks[1]
+        assertNull(b.music)
+        assertEquals(0.5, b.cueSec, 1e-9)
+        assertFalse(engine.loads.single().edges.hasGrid)
+    }
+
+    @Test
+    fun countdownThenAuto() = runTest {
+        entered()
+        engine.status = DjStatus(DjStatus.DJ, listOf(deck(1, 199.0 - 35, playing = true, live = true, gain = 1.0), deck(2)))
+        dj.pump(emptyList())
+        assertEquals(15, dj.state.value.countdownSec)
+        engine.status = DjStatus(DjStatus.DJ, listOf(deck(1, 199.0 - 20, playing = true, live = true, gain = 1.0), deck(2)))
+        dj.pump(emptyList())
+        assertEquals(1, engine.exited)
+    }
+
+    @Test
+    fun touchCancelsCountdown() = runTest {
+        entered()
+        engine.status = DjStatus(DjStatus.DJ, listOf(deck(1, 199.0 - 35, playing = true, live = true, gain = 1.0), deck(2)))
+        dj.pump(emptyList())
+        dj.touch()
+        assertNull(dj.state.value.countdownSec)
+        engine.status = DjStatus(DjStatus.DJ, listOf(deck(1, 199.0 - 30, playing = true, live = true, gain = 1.0), deck(2)))
+        dj.pump(emptyList())
+        assertNull(dj.state.value.countdownSec)
+        assertEquals(0, engine.exited)
+        engine.status = DjStatus(DjStatus.DJ, listOf(deck(1, 199.0 - 9, playing = true, live = true, gain = 1.0), deck(2)))
+        dj.pump(emptyList())
+        assertEquals(1, engine.exited)
+    }
+
+    @Test
+    fun exitMakesLiveDeckCurrent() = runTest {
+        entered()
+        engine.status = DjStatus(DjStatus.DJ, listOf(deck(1, 50.0, playing = true, gain = 0.1), deck(2, 20.0, playing = true, live = true, gain = 1.0)))
+        dj.exit()
+        assertEquals(2L, queue.current?.id)
+        assertEquals(1, engine.exited)
+        dj.pump(listOf(EngineEvent.DjExited(2)))
+        assertFalse(dj.active)
+        assertEquals(2L, exitedWith)
+    }
+}

@@ -22,12 +22,35 @@ interface TrackAccess {
     suspend fun extOf(trackId: Long): String?
     /** After [openFd] failed: ids of every song on the same source if that whole source is gone (e.g. USB unplugged). */
     suspend fun unreachableTracksWith(track: Track): Set<Long>
+    /** DJ deck waveform: peak per 10 ms of the whole song, or null if it can't be read. */
+    suspend fun zoomWaveform(track: Track): FloatArray?
 }
 
 interface SettingsStore {
     var partyBoost: Boolean
     var volume: VolumeSettings
     var beatmix: Boolean
+}
+
+internal fun SettingsStore.targetLufs() = if (partyBoost) PartyPlayer.PARTY_BOOST_LUFS else PartyPlayer.BALANCED_LUFS
+
+/** A song ready for the engine. music is the full-pass result only when it found a tempo. */
+internal class Prepared(val fd: Int, val ext: String, val gainDb: Double, val edges: Edges,
+                        val analysis: AnalysisEntity, val music: MusicAnalysisEntity?)
+
+/** Analyzes just in time and opens the file; null if it can't be played (a whole gone source is discarded). */
+internal suspend fun TrackAccess.prepare(t: Track, queue: PartyQueue, gainDb: (lufs: Double) -> Double): Prepared? {
+    val a = analysisFor(t.id) ?: analyzeNow(t.id) ?: return null
+    val ext = extOf(t.id) ?: return null
+    val fd = openFd(t) ?: run {
+        queue.discardAll(unreachableTracksWith(t))
+        return null
+    }
+    val m = musicFor(t.id)?.takeIf { !it.failed && it.bpm > 0 }
+    val edges = Edges(a.durationSec, a.leadingSilenceSec, a.endOfAudioSec, a.fadeStartSec, a.coldEnding,
+        bpm = m?.bpm ?: 0.0, firstBeatSec = (m?.firstBeatSec ?: 0.0).coerceAtLeast(0.0), steadiness = m?.steadiness ?: 0.0, hasGrid = m != null,
+        downbeatPhase = m?.downbeatPhase?.takeIf { it in 0..3 } ?: -1)
+    return Prepared(fd, ext, gainDb(a.integratedLufs), edges, a, m)
 }
 
 /**
@@ -57,23 +80,7 @@ class PartyPlayer(
         engine.setBeatmixAllowed(settings.beatmix)
     }
 
-    private data class Prepared(val fd: Int, val ext: String, val gainDb: Double, val edges: Edges)
-
-    private fun targetLufs() = if (settings.partyBoost) PARTY_BOOST_LUFS else BALANCED_LUFS
-
-    private suspend fun prepare(t: Track): Prepared? {
-        val a = access.analysisFor(t.id) ?: access.analyzeNow(t.id) ?: return null
-        val ext = access.extOf(t.id) ?: return null
-        val fd = access.openFd(t) ?: run {
-            queue.discardAll(access.unreachableTracksWith(t))
-            return null
-        }
-        val m = access.musicFor(t.id)?.takeIf { !it.failed && it.bpm > 0 }
-        val edges = Edges(a.durationSec, a.leadingSilenceSec, a.endOfAudioSec, a.fadeStartSec, a.coldEnding,
-            bpm = m?.bpm ?: 0.0, firstBeatSec = (m?.firstBeatSec ?: 0.0).coerceAtLeast(0.0), steadiness = m?.steadiness ?: 0.0, hasGrid = m != null,
-            downbeatPhase = m?.downbeatPhase?.takeIf { it in 0..3 } ?: -1)
-        return Prepared(fd, ext, computeGainDb(a.integratedLufs, targetLufs()), edges)
-    }
+    private suspend fun prepare(t: Track) = access.prepare(t, queue) { computeGainDb(it, settings.targetLufs()) }
 
     suspend fun start(order: PlayOrder) {
         queue.start(order)
@@ -132,6 +139,7 @@ class PartyPlayer(
                     queue.advance()
                     playCurrent()
                 }
+                is EngineEvent.DeckDone, is EngineEvent.DjEntered, is EngineEvent.DjExited -> Unit  // DjSession's
             }
         }
         if (queueDirty) {
@@ -152,6 +160,22 @@ class PartyPlayer(
             queue.advance()
             playCurrent()
         }
+    }
+
+    /**
+     * DJ Mode handed the party back: [liveToken] is the song the engine now plays (queue.current already follows
+     * it), or -1 when no deck had one. The old preloaded song is gone with DJ Mode.
+     */
+    suspend fun resumeAfterDj(liveToken: Long) {
+        preloaded = null
+        queueDirty = false
+        if (liveToken < 0) {
+            queue.advance()
+            playCurrent()
+            return
+        }
+        if (state == State.STOPPED) state = State.PLAYING
+        preloadNext()
     }
 
     fun pause() {

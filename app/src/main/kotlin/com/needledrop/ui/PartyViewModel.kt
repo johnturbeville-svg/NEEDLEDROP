@@ -19,6 +19,7 @@ class PartyViewModel(app: Application) : AndroidViewModel(app) {
     private val graph = AppGraph.get(app)
     val party = graph.party
     val state = party.state
+    val dj = party.djState
     val tracks: StateFlow<List<Track>> = graph.library.tracks().stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
     val progress: StateFlow<Pair<Int, Int>> = graph.library.analysisProgress().stateIn(viewModelScope, SharingStarted.Eagerly, 0 to 0)
     val fullProgress: StateFlow<Pair<Int, Int>> = graph.library.fullAnalysisProgress().stateIn(viewModelScope, SharingStarted.Eagerly, 0 to 0)

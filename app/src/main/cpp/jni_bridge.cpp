@@ -2,6 +2,7 @@
 #include <jni.h>
 #include <unistd.h>
 
+#include <algorithm>
 #include <exception>
 #include <memory>
 #include <optional>
@@ -137,6 +138,81 @@ JNIEXPORT jlongArray JNICALL FN(nativePollEvents)(JNIEnv* env, jclass, jlong h) 
   }
   jlongArray out = env->NewLongArray(static_cast<jsize>(v.size()));
   if (!v.empty()) env->SetLongArrayRegion(out, 0, static_cast<jsize>(v.size()), v.data());
+  return out;
+}
+
+// ---- DJ Mode ----
+JNIEXPORT void JNICALL FN(nativeEnterDj)(JNIEnv*, jclass, jlong h) { H(h)->engine.enterDj(); }
+JNIEXPORT void JNICALL FN(nativeExitDj)(JNIEnv*, jclass, jlong h) { H(h)->engine.exitDj(); }
+JNIEXPORT jboolean JNICALL FN(nativeDjLoad)(JNIEnv* env, jclass, jlong h, jint deck, jint fd, jstring ext,
+                                            jdouble gainDb, jdoubleArray e, jlong token, jdouble startSec) {
+  auto d = openOwned(fd, str(env, ext));
+  const bool ok = d != nullptr;
+  H(h)->engine.djLoad(deck, std::move(d), gainDb, timing(env, e), token, startSec);
+  return ok;
+}
+JNIEXPORT void JNICALL FN(nativeDjPlay)(JNIEnv*, jclass, jlong h, jint deck, jboolean on) { H(h)->engine.djPlay(deck, on); }
+JNIEXPORT void JNICALL FN(nativeDjSetFader)(JNIEnv*, jclass, jlong h, jint deck, jfloat v) { H(h)->engine.djSetFader(deck, v); }
+JNIEXPORT void JNICALL FN(nativeDjSetCrossfader)(JNIEnv*, jclass, jlong h, jfloat x) { H(h)->engine.djSetCrossfader(x); }
+JNIEXPORT void JNICALL FN(nativeDjSetEq)(JNIEnv*, jclass, jlong h, jint deck, jfloat lo, jfloat mid, jfloat hi) {
+  H(h)->engine.djSetEq(deck, lo, mid, hi);
+}
+JNIEXPORT void JNICALL FN(nativeDjSetPitch)(JNIEnv*, jclass, jlong h, jint deck, jdouble r) { H(h)->engine.djSetPitch(deck, r); }
+JNIEXPORT void JNICALL FN(nativeDjBend)(JNIEnv*, jclass, jlong h, jint deck, jint dir) { H(h)->engine.djBend(deck, dir); }
+JNIEXPORT void JNICALL FN(nativeDjSetKeyLock)(JNIEnv*, jclass, jlong h, jint deck, jboolean on) {
+  H(h)->engine.djSetKeyLock(deck, on);
+}
+JNIEXPORT void JNICALL FN(nativeDjSetLoop)(JNIEnv*, jclass, jlong h, jint deck, jint beats) { H(h)->engine.djSetLoop(deck, beats); }
+JNIEXPORT void JNICALL FN(nativeDjSync)(JNIEnv*, jclass, jlong h, jint deck) { H(h)->engine.djSync(deck); }
+
+// Layout documented in domain DjStatus.fromArray.
+JNIEXPORT jdoubleArray JNICALL FN(nativeDjStatus)(JNIEnv* env, jclass, jlong h) {
+  const nd::DjStatus s = H(h)->engine.djStatus();
+  double v[19] = {static_cast<double>(s.mode)};
+  for (int d = 0; d < 2; ++d) {
+    const nd::DeckStatus& k = s.deck[d];
+    double* o = v + 1 + 9 * d;
+    o[0] = static_cast<double>(k.token);
+    o[1] = k.positionSec;
+    o[2] = k.speed;
+    o[3] = k.gain;
+    o[4] = k.playing;
+    o[5] = k.live;
+    o[6] = k.everLive;
+    o[7] = k.stretched;
+    o[8] = k.loopBeats;
+  }
+  jdoubleArray out = env->NewDoubleArray(19);
+  if (out) env->SetDoubleArrayRegion(out, 0, 19, v);
+  return out;
+}
+
+JNIEXPORT void JNICALL FN(nativeStartRecording)(JNIEnv*, jclass, jlong h) { H(h)->engine.startRecording(); }
+JNIEXPORT void JNICALL FN(nativeStopRecording)(JNIEnv*, jclass, jlong h) { H(h)->engine.stopRecording(); }
+JNIEXPORT jlong JNICALL FN(nativeRecordDroppedFrames)(JNIEnv*, jclass, jlong h) { return H(h)->engine.recordDroppedFrames(); }
+// Interleaved stereo; at most maxFrames (capped at the 4 s ring).
+JNIEXPORT jfloatArray JNICALL FN(nativeRecordedFrames)(JNIEnv* env, jclass, jlong h, jint maxFrames) {
+  const int cap = std::clamp<int>(maxFrames, 0, 4 * nd::OboeOutput::kSampleRate);
+  std::vector<float> buf(static_cast<size_t>(cap) * 2);
+  const int n = H(h)->engine.recordedFrames(buf.data(), cap);
+  jfloatArray out = env->NewFloatArray(n * 2);
+  if (out && n > 0) env->SetFloatArrayRegion(out, 0, n * 2, buf.data());
+  return out;
+}
+
+// Peak per 1/pointsPerSec window, or null if nothing decodes. Takes ownership of fd.
+JNIEXPORT jfloatArray JNICALL FN(nativeZoomWaveform)(JNIEnv* env, jclass, jint fd, jstring ext, jint pointsPerSec) {
+  auto d = openOwned(fd, str(env, ext));
+  if (!d) return nullptr;
+  std::vector<float> w;
+  try {
+    w = nd::zoomWaveform(*d, pointsPerSec);
+  } catch (const std::exception&) {
+    return nullptr;
+  }
+  if (w.empty()) return nullptr;
+  jfloatArray out = env->NewFloatArray(static_cast<jsize>(w.size()));
+  if (out) env->SetFloatArrayRegion(out, 0, static_cast<jsize>(w.size()), w.data());
   return out;
 }
 

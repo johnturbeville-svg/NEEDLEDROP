@@ -439,3 +439,27 @@ TEST(EngineTest, rapidSkipsNeverCutAFadeShort) {
   for (size_t i = 1; i < out.size() / 2; ++i) worstDrop = std::max(worstDrop, out[2 * (i - 1)] - out[2 * i]);
   EXPECT_LT(worstDrop, 0.01f);
 }
+
+TEST(EngineTest, recordingCopiesTheOutput) {
+  nd::Engine e(kRate, false);
+  e.playNow(dec(sine(440, -12, 5, kRate)), 0, cold(5), 1);
+  e.startRecording();
+  std::vector<float> rendered, recorded, block(kBlock * 2), got(4096 * 2);
+  for (int b = 0; b < kRate / kBlock; ++b) {
+    e.render(block.data(), kBlock);
+    rendered.insert(rendered.end(), block.begin(), block.end());
+    for (int n; (n = e.recordedFrames(got.data(), 4096)) > 0;) recorded.insert(recorded.end(), got.begin(), got.begin() + n * 2);
+  }
+  EXPECT_EQ(recorded, rendered);
+  EXPECT_EQ(e.recordDroppedFrames(), 0);
+}
+
+TEST(EngineTest, recordingDropsWhenNotDrained) {
+  nd::Engine e(kRate, false);
+  e.playNow(dec(sine(440, -12, 10, kRate)), 0, cold(10), 1);
+  e.startRecording();
+  const auto out = renderSec(e, 6.0);
+  EXPECT_NEAR(static_cast<double>(e.recordDroppedFrames()), 2.0 * kRate, kBlock);
+  EXPECT_GT(rmsDb(out, 5.0, 0.5), -20.0);  // playback unaffected
+  e.stopRecording();
+}

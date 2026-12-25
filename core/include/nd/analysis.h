@@ -42,6 +42,10 @@ struct FullAnalysis {
 };
 std::optional<FullAnalysis> analyzeFull(Decoder& decoder);
 
+// Peak |mono| per 1/pointsPerSec window (the DJ deck's scrolling waveform), up to kMaxFullAnalysisSec.
+// Empty when nothing decodes.
+std::vector<float> zoomWaveform(Decoder& decoder, int pointsPerSec);
+
 // Exposed for testing: edge analysis from a 100 ms RMS envelope in dBFS.
 EdgeAnalysis analyzeEdgesFromEnvelope(const std::vector<double>& envelopeDb, double windowSec, double durationSec);
 
