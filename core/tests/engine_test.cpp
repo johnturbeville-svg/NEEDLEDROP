@@ -417,3 +417,25 @@ TEST(EngineClicks, clicksAreReportedAtTheirFrames) {
   EXPECT_GT(e.positionSec(), posBefore + 0.4);
   EXPECT_EQ(e.clickFrames(frames, 16), 0);
 }
+
+// Rapid skips put several songs in fade-out at once; none may be cut off mid-fade (a hard drop clicks).
+TEST(EngineTest, rapidSkipsNeverCutAFadeShort) {
+  nd::Engine e(kRate, false);
+  // songs 2..5 open with a second of silence, so no song's start can mask a cut-off fade
+  auto flat = [](double lead) {
+    return dec(concat(silence(lead, kRate), std::vector<float>(static_cast<size_t>(20 * kRate) * 2, 0.1f)));
+  };
+  e.playNow(flat(0), 0, cold(20), 1);
+  std::vector<float> out;
+  auto play = [&](double sec) { out = concat(out, renderSec(e, sec)); };
+  play(0.1);
+  for (int64_t t = 2; t <= 5; ++t) {
+    e.setNext(flat(1.0), 0, cold(21), t);
+    e.skip();
+    play(0.05);
+  }
+  play(0.5);
+  float worstDrop = 0;
+  for (size_t i = 1; i < out.size() / 2; ++i) worstDrop = std::max(worstDrop, out[2 * (i - 1)] - out[2 * i]);
+  EXPECT_LT(worstDrop, 0.01f);
+}
