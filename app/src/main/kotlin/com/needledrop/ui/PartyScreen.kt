@@ -13,6 +13,11 @@ import androidx.compose.ui.unit.Dp
 import com.needledrop.domain.Track
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.material3.OutlinedIconButton
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.Row
@@ -64,7 +69,7 @@ fun PartyScreen(
     /** The Up next list, under the transport; null when it has its own pane (unfolded screen). */
     queue: (@Composable (Modifier) -> Unit)? = null,
 ) {
-    Column(modifier.fillMaxSize().padding(20.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+    Column(modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
             Text("Needledrop", style = MaterialTheme.typography.titleLarge)
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -88,32 +93,33 @@ fun PartyScreen(
             Spacer(Modifier.weight(1f))
         } else {
             val t = s.current
-            Spacer(Modifier.height(8.dp))
             Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Turntable("NOW PLAYING", t, loadArt, Modifier.weight(1f).fillMaxHeight())
+                Turntable("NOW PLAYING", t, loadArt, Modifier.weight(1f).fillMaxHeight()) {
+                    Text(PartyUiLogic.musicInfo(s.music?.takeIf { it.trackId == t.id }, s.displayPositionSec),
+                        style = MaterialTheme.typography.bodySmall, textAlign = TextAlign.Center)
+                }
                 Turntable("UP NEXT", s.next.takeUnless { s.lastCall }, loadArt, Modifier.weight(1f).fillMaxHeight()) {
                     NextFooter(s, onReplaceNext)
                 }
             }
             s.durationSec?.let { dur ->
-                Spacer(Modifier.height(8.dp))
+                Spacer(Modifier.height(4.dp))
                 val peaks = s.music?.takeIf { it.trackId == t.id }?.waveform ?: FloatArray(0)
                 SeekWave(peaks, s.displayPositionSec, dur, s.seekable, onSeek)
             }
-            Text(PartyUiLogic.musicInfo(s.music?.takeIf { it.trackId == t.id }, s.displayPositionSec), style = MaterialTheme.typography.bodyMedium)
-            Spacer(Modifier.height(8.dp))
+            Spacer(Modifier.height(4.dp))
             Transport(s, onPlayPause, onNudge, onSkip, onStop)
             if (queue != null) queue(Modifier.weight(1f).fillMaxWidth().padding(top = 8.dp)) else Spacer(Modifier.weight(1f))
         }
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            OutlinedButton(onClick = onVolumeDown) { Text("−", fontSize = 22.sp) }
-            Text("Vol ${PartyUiLogic.volumeLabel(s.volume)}", style = MaterialTheme.typography.titleMedium)
-            OutlinedButton(onClick = onVolumeUp) { Text("+", fontSize = 22.sp) }
-        }
-        Spacer(Modifier.height(12.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            OutlinedButton(onClick = onOrder) { Text("Play order") }
-            if (s.active) FilledTonalButton(onClick = onDj) { Text("DJ") }
+        // One row (wrapping only when it must) so the Up next list keeps its five rows on the folded phone.
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                OutlinedIconButton(onClick = onVolumeDown, modifier = Modifier.semantics { contentDescription = "Volume down" }) { Text("−", fontSize = 22.sp) }
+                Text("Vol ${PartyUiLogic.volumeLabel(s.volume)}", Modifier.padding(horizontal = 4.dp), style = MaterialTheme.typography.titleMedium)
+                OutlinedIconButton(onClick = onVolumeUp, modifier = Modifier.semantics { contentDescription = "Volume up" }) { Text("+", fontSize = 22.sp) }
+            }
+            OutlinedButton(onClick = onOrder, contentPadding = PaddingValues(horizontal = 14.dp)) { Text("Play order") }
+            if (s.active) FilledTonalButton(onClick = onDj, contentPadding = PaddingValues(horizontal = 14.dp)) { Text("DJ") }
         }
         s.recordingSec?.let { sec ->
             Spacer(Modifier.height(8.dp))

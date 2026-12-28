@@ -90,4 +90,10 @@ class UpNextListTest {
         show(eight.take(1))
         rule.onNodeWithText("Nothing else queued: the party keeps going with similar songs.").assertExists()
     }
+
+    @Test
+    fun shortListCanStillBeSaved() {  // no Show all with five or fewer, so Save shows anyway
+        show(eight.take(4))
+        rule.onNodeWithText("Save").assertExists()
+    }
 }

@@ -4,6 +4,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
@@ -36,6 +37,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.needledrop.domain.Track
@@ -52,7 +54,7 @@ internal fun Turntable(label: String, track: Track?, loadArt: suspend (Track) ->
         Column(Modifier.fillMaxWidth().padding(8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
             Text(label, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
             Spacer(Modifier.height(4.dp))
-            CoverArt(track, 72.dp, loadArt)
+            CoverArt(track, 64.dp, loadArt)
             track?.let {
                 Text(it.title, style = MaterialTheme.typography.titleSmall, textAlign = TextAlign.Center, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Text(it.artist, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -77,17 +79,23 @@ internal fun NextFooter(s: PartyUiState, onReplaceNext: () -> Unit) {
 @Composable
 internal fun Transport(s: PartyUiState, onPlayPause: () -> Unit, onNudge: (Double) -> Unit, onSkip: () -> Unit, onStop: () -> Unit) {
     var confirmStop by remember { mutableStateOf(false) }
-    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-        JumpButton("⏪10", "Back 10 seconds", s.seekable) { onNudge(-JUMP_SEC) }
-        FilledIconButton(onClick = onPlayPause, modifier = Modifier.size(72.dp).semantics { contentDescription = if (s.playing) "Pause" else "Play" }) {
-            Text(if (s.playing) "❚❚" else "▶", fontSize = 26.sp)
-        }
-        JumpButton("10⏩", "Forward 10 seconds", s.seekable) { onNudge(JUMP_SEC) }
-        FilledTonalIconButton(onClick = onSkip, modifier = Modifier.size(56.dp).semantics { contentDescription = "Skip to the next song" }) {
-            Text("⏭", fontSize = 20.sp)
-        }
-        FilledTonalIconButton(onClick = { confirmStop = true }, modifier = Modifier.size(56.dp).semantics { contentDescription = "Stop the party" }) {
-            Text("⏹", fontSize = 20.sp)
+    // Sized to the room: a tablet's two-pane layout can leave the party pane ~260 dp wide.
+    BoxWithConstraints {
+        val gap = 6.dp
+        val play = (maxWidth * 0.2f).coerceIn(48.dp, 64.dp)
+        val side = ((maxWidth - play - gap * 4) / 4).coerceIn(40.dp, 56.dp)
+        Row(horizontalArrangement = Arrangement.spacedBy(gap), verticalAlignment = Alignment.CenterVertically) {
+            JumpButton("⏪10", "Back 10 seconds", s.seekable, side) { onNudge(-JUMP_SEC) }
+            FilledIconButton(onClick = onPlayPause, modifier = Modifier.size(play).semantics { contentDescription = if (s.playing) "Pause" else "Play" }) {
+                Text(if (s.playing) "❚❚" else "▶", fontSize = 24.sp)
+            }
+            JumpButton("10⏩", "Forward 10 seconds", s.seekable, side) { onNudge(JUMP_SEC) }
+            FilledTonalIconButton(onClick = onSkip, modifier = Modifier.size(side).semantics { contentDescription = "Skip to the next song" }) {
+                Text("⏭", fontSize = 20.sp)
+            }
+            FilledTonalIconButton(onClick = { confirmStop = true }, modifier = Modifier.size(side).semantics { contentDescription = "Stop the party" }) {
+                Text("⏹", fontSize = 20.sp)
+            }
         }
     }
     if (confirmStop) AlertDialog(
@@ -101,7 +109,7 @@ internal fun Transport(s: PartyUiState, onPlayPause: () -> Unit, onNudge: (Doubl
 
 /** A tap jumps once; holding jumps after 500 ms and then every 400 ms, like a CD player's search. */
 @Composable
-private fun JumpButton(text: String, description: String, enabled: Boolean, onJump: () -> Unit) {
+private fun JumpButton(text: String, description: String, enabled: Boolean, size: Dp, onJump: () -> Unit) {
     val src = remember { MutableInteractionSource() }
     val pressed by src.collectIsPressedAsState()
     val jump by rememberUpdatedState(onJump)
@@ -114,7 +122,7 @@ private fun JumpButton(text: String, description: String, enabled: Boolean, onJu
     }
     // Stays enabled while held: each jump's short blend briefly reads as "mixing", which must not cancel the hold.
     FilledTonalIconButton(onClick = { if (!repeated) jump() }, enabled = enabled || pressed, interactionSource = src,
-        modifier = Modifier.size(56.dp).semantics { contentDescription = description }) { Text(text, fontSize = 14.sp) }
+        modifier = Modifier.size(size).semantics { contentDescription = description }) { Text(text, fontSize = 14.sp) }
 }
 
 /** Stands in for missing cover art. */

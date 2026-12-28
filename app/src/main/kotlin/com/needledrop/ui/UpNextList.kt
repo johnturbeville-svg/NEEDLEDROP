@@ -71,7 +71,7 @@ fun UpNextList(
                 RowButton("✕", "Remove ${t.title}") { onRemove(i) }
             }
         }
-        if (all && upNext.isNotEmpty()) item {
+        if ((all || rows.size <= COLLAPSED_ROWS) && upNext.isNotEmpty()) item {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 OutlinedTextField(name, { name = it }, Modifier.weight(1f), label = { Text("Save up next as playlist") }, singleLine = true)
                 TextButton(onClick = { onSave(name.ifBlank { "Party" }); name = "" }) { Text("Save") }

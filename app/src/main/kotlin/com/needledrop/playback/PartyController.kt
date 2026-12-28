@@ -1,5 +1,7 @@
 package com.needledrop.playback
 
+import androidx.core.content.ContextCompat
+import android.widget.Toast
 import android.content.Context
 import android.media.AudioAttributes
 import android.media.AudioFocusRequest
@@ -419,7 +421,15 @@ class PartyController(
     fun move(from: Int, to: Int) = scope.launch { player.move(from, to); publish() }
     fun remove(i: Int) = scope.launch { player.remove(i); publish() }
     /** Swaps the coming-up song [oldId] for [t] in its place; refused for the next song in its last 15 s. */
-    fun replace(oldId: Long, t: Track) = scope.launch { player.replace(oldId, t); publish() }
+    fun replace(oldId: Long, t: Track) = scope.launch {
+        if (!player.replace(oldId, t)) {  // too close to the mix, or the song already started: the pick went next instead
+            val next = queue.peekNext()
+            say(if (next?.id == t.id) "${t.title} plays next." else "Too close to the mix: ${t.title} plays after ${next?.title}.")
+        }
+        publish()
+    }
+
+    private fun say(msg: String) = ContextCompat.getMainExecutor(context).execute { Toast.makeText(context, msg, Toast.LENGTH_LONG).show() }
 
     private var nudging = false
     /** ⏪/⏩: jumps [deltaSec] from where the listener is. A jump asked for while one is still loading is dropped. */

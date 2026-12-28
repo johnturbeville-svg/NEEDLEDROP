@@ -547,9 +547,9 @@ class PartyPlayerTest {
     fun replacingTheNextSongIsRefusedNearTheMix() = runTest {
         lockedParty()
         assertFalse(player.replace(2, lib[9]))
-        assertEquals(2L, queue.peekNext()?.id)
-        assertTrue(player.replace(4, lib[9]))
-        assertEquals(listOf(2L, 3L, 10L, 5L), queue.upNext.take(4).map { it.id })
+        assertEquals(listOf(2L, 10L, 3L), queue.upNext.take(3).map { it.id })  // the pick plays right after instead
+        assertTrue(player.replace(4, lib[8]))
+        assertEquals(listOf(2L, 10L, 3L, 9L, 5L), queue.upNext.take(5).map { it.id })
     }
 
     @Test
@@ -587,5 +587,50 @@ class PartyPlayerTest {
         lockedParty(locked = false)
         player.playNext(lib[9])
         assertEquals(10L, queue.peekNext()?.id)
+    }
+
+    @Test
+    fun lockedNextSongCantBePulledOutByADuplicate() = runTest {
+        lockedParty()
+        assertFalse(player.replace(4, lib[1]))  // song 2 is the locked next song
+        player.playNext(lib[1])
+        assertEquals(listOf(2L, 3L, 4L, 5L), queue.upNext.take(4).map { it.id })
+    }
+
+    @Test
+    fun replacingASongThatAlreadyStartedPlaysThePickNext() = runTest {  // the song changed while the library was open
+        player.start(PlayOrder.ByDateAdded(false))
+        assertFalse(player.replace(1, lib[9]))
+        assertEquals(10L, queue.peekNext()?.id)
+    }
+
+    @Test
+    fun stopWhileASkipIsLoadingStaysStopped() = runTest {
+        player.start(PlayOrder.ByDateAdded(false))  // nothing preloaded: Skip opens song 2 itself
+        access.onOpen = { access.onOpen = {}; player.stop() }
+        player.skip()
+        assertEquals(PartyPlayer.State.STOPPED, player.state)
+        assertTrue(engine.paused)
+        assertEquals(1, engine.loads.size)
+        assertEquals(listOf(7), access.closed)
+    }
+
+    @Test
+    fun aJumpsOwnBlendDoesNotBlockTheNextJump() = runTest {
+        player.start(PlayOrder.ByDateAdded(false))
+        engine.events += EngineEvent.NeedNext(1)
+        player.pump()
+        assertTrue(player.seek(60.0))
+        engine.mixing = true  // the seek's 0.3 s blend
+        engine.position = 60.1
+        assertTrue(player.canSeek())
+        engine.position = 61.0  // much later: a real mix
+        assertFalse(player.canSeek())
+        engine.events += EngineEvent.NeedNext(1)  // the seek reloads song 2
+        player.pump()
+        engine.events += EngineEvent.TrackStarted(2)
+        player.pump()
+        engine.position = 1.0  // the new song's start, the old one still fading out
+        assertFalse(player.canSeek())
     }
 }
