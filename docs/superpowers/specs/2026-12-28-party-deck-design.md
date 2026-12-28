@@ -13,7 +13,8 @@ with the transport a CD-player DJ expects. Approved by the owner on 2026-12-28.
   Stop asks "End the party?" first.
 - Below: **Up next**, the five songs after the next one. **Show all** expands the list in place and scrolls.
   Each row has **↑ ↓ ⇄ (replace) ✕**. Replace opens the library; the picked song takes that exact spot and
-  the old one drops out.
+  the old one drops out. (Replace targets the song, not its position, so a song change while picking
+  cannot replace the wrong one.)
 
 ## Approaches
 - **A. Main party screen (picked):** the layout fits Party Mode, where one song plays and one waits.
@@ -25,8 +26,8 @@ with the transport a CD-player DJ expects. Approved by the owner on 2026-12-28.
 - ⏪/⏩ are seeks (the seek bar's short blend), so holding sounds like a CD player's search.
   Hold repeats every 0.4 s after 0.5 s. A jump asked for while one is still loading is dropped.
   They follow the seek bar's rules: off during a mix between songs, last call and DJ Mode.
-- The 15 s lock covers everything that would change the next song: Replace on the right turntable,
-  ↑ on the top row, and ✕/⇄ on the next song. "+ Add" (play next) puts the song after the next one instead.
+- The 15 s lock covers everything that would change the next song: Replace on the right turntable
+  and ↑ on the top row. A replace picked after the lock engaged is refused, and changes nothing. "+ Add" (play next) puts the song after the next one instead.
 - "+ Add" on the Up next header opens the library and replaces the old "find a song to play next" search.
   "Save as playlist" moves to the end of the expanded list. The separate Up next button and sheet go away;
   on the unfolded screen the right pane shows the full list.
