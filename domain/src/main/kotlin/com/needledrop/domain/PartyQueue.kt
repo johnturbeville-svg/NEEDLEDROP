@@ -93,9 +93,30 @@ class PartyQueue(
         changed()
     }
 
-    fun playNext(track: Track) {
-        upNextIds.remove(track.id)
-        upNextIds.add(0, track.id)
+    /** Puts [track] at [upNext] index [at] (0 = the next song). */
+    fun playNext(track: Track, at: Int = 0) {
+        val ids = upNext.map { it.id }.filter { it != track.id }.toMutableList()
+        ids.add(at.coerceIn(0, ids.size), track.id)
+        setUpNext(ids)
+    }
+
+    /**
+     * Swaps the song [oldId] (in [upNext], or the "keep going" pick) for [track] in its place; [track] leaves any
+     * other place in the list. By song, not position, so a song change while choosing can't hit the wrong one.
+     * False when [oldId] is no longer coming up.
+     */
+    fun replace(oldId: Long, track: Track): Boolean {
+        val ids = upNext.map { it.id }
+        val at = ids.indexOf(oldId)
+        if (at < 0 && (ids.isNotEmpty() || peekNext()?.id != oldId)) return false
+        setUpNext(if (at < 0) listOf(track.id)
+            else ids.mapIndexedNotNull { i, id -> if (i == at) track.id else id.takeIf { it != track.id } })
+        return true
+    }
+
+    private fun setUpNext(ids: List<Long>) {
+        upNextIds.clear()
+        upNextIds += ids
         similarPeek = null
         changed()
     }
