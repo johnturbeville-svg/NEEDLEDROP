@@ -1,6 +1,7 @@
 package com.needledrop.domain
 
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNotNull
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -160,5 +161,60 @@ class PartyQueueTest {
         queue.discardAll(setOf(2L, 3L, 4L))
         assertEquals(5L, queue.peekNext()?.id)
         assertEquals(1, changes)
+    }
+
+    // Order 1..20 by date added: current 1, up next 2..20. Song 30 joins the library after the start.
+    private fun byDate(): PartyQueue {
+        queue.start(PlayOrder.ByDateAdded(newestFirst = false))
+        lib = lib + track(30)
+        return queue
+    }
+
+    @Test
+    fun replaceSwapsInPlace() {
+        val q = byDate()
+        assertTrue(q.replace(4, track(30)))
+        assertEquals(listOf(2L, 3L, 30L, 5L), q.upNext.take(4).map { it.id })
+    }
+
+    @Test
+    fun replaceFollowsTheSongNotThePosition() {  // the song changed while the picker was open
+        val q = byDate()
+        q.advance()
+        q.replace(4, track(30))
+        assertEquals(listOf(3L, 30L, 5L), q.upNext.take(3).map { it.id })
+    }
+
+    @Test
+    fun replaceWithASongAlreadyQueuedMovesIt() {
+        val q = byDate()
+        q.replace(4, track(6))
+        assertEquals(listOf(2L, 3L, 6L, 5L), q.upNext.take(4).map { it.id })
+        assertEquals(1, q.upNext.count { it.id == 6L })
+    }
+
+    @Test
+    fun replaceTheKeepGoingPick() {
+        queue.start(PlayOrder.ShufflePlaylist(1))
+        repeat(2) { queue.advance() }
+        assertTrue(queue.upNext.isEmpty())
+        val k = queue.peekNext()!!
+        assertTrue(queue.replace(k.id, track(15)))
+        assertEquals(15L, queue.peekNext()?.id)
+    }
+
+    @Test
+    fun replaceOfAGoneSongChangesNothing() {
+        val q = byDate()
+        val before = q.upNext
+        assertFalse(q.replace(1, track(30)))  // 1 is playing now
+        assertEquals(before, q.upNext)
+    }
+
+    @Test
+    fun playNextAtInsertsThere() {
+        val q = byDate()
+        q.playNext(track(30), at = 1)
+        assertEquals(listOf(2L, 30L, 3L), q.upNext.take(3).map { it.id })
     }
 }

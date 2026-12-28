@@ -46,7 +46,8 @@ class FakeEngine : EngineApi {
     override fun cancelLastCallFade() { fadeCancelled++ }
     var position = 0.0
     override fun positionSec() = position
-    override fun nextTransitionAtSec() = -1.0
+    var nextAt = -1.0
+    override fun nextTransitionAtSec() = nextAt
     var mixing = false
     override fun mixing() = mixing
     override fun pollEvents(): List<EngineEvent> = events.toList().also { events.clear() }
@@ -520,5 +521,116 @@ class PartyPlayerTest {
         val b = launch { player.start(PlayOrder.ShuffleLibrary) }
         a.join(); b.join()
         assertEquals(queue.current!!.id, engine.loads.single().token)
+    }
+
+    // Order by date: playing 1, up next 2..10. At 100 s, a mix planned at 115 s is 15 s away.
+    private suspend fun lockedParty(locked: Boolean = true): PartyPlayer {
+        player.start(PlayOrder.ByDateAdded(false))
+        engine.position = 100.0
+        engine.nextAt = if (locked) 115.0 else 116.0
+        return player
+    }
+
+    @Test
+    fun nextLocksFifteenSecondsBeforeTheMix() = runTest {
+        lockedParty(locked = false)
+        assertFalse(player.nextLocked())
+        engine.nextAt = 115.0
+        assertTrue(player.nextLocked())
+        engine.nextAt = -1.0
+        assertFalse(player.nextLocked())
+        player.lastCall = true
+        assertTrue(player.nextLocked())
+    }
+
+    @Test
+    fun replacingTheNextSongIsRefusedNearTheMix() = runTest {
+        lockedParty()
+        assertFalse(player.replace(2, lib[9]))
+        assertEquals(listOf(2L, 10L, 3L), queue.upNext.take(3).map { it.id })  // the pick plays right after instead
+        assertTrue(player.replace(4, lib[8]))
+        assertEquals(listOf(2L, 10L, 3L, 9L, 5L), queue.upNext.take(5).map { it.id })
+    }
+
+    @Test
+    fun movingIntoTheNextSlotIsRefusedNearTheMix() = runTest {
+        lockedParty()
+        assertFalse(player.move(1, 0))
+        assertFalse(player.remove(0))
+        assertEquals(2L, queue.peekNext()?.id)
+        assertTrue(player.move(2, 1))
+        assertEquals(listOf(2L, 4L, 3L), queue.upNext.take(3).map { it.id })
+    }
+
+    @Test
+    fun addingNearTheMixQueuesAfterTheNextSong() = runTest {
+        lockedParty()
+        player.playNext(lib[9])
+        assertEquals(listOf(2L, 10L, 3L), queue.upNext.take(3).map { it.id })
+    }
+
+    @Test
+    fun addingNearTheMixKeepsTheKeepGoingPickNext() = runTest {
+        val q = PartyQueue({ lib }, { mapOf(1L to listOf(3L)) }, Random(1))
+        val p = PartyPlayer(engine, access, q, settings, computeGainDb = { l, t -> t - l }, gainFor = { 1f })
+        p.start(PlayOrder.ShufflePlaylist(1))
+        val pick = q.peekNext()!!
+        engine.position = 100.0
+        engine.nextAt = 110.0
+        val add = lib.first { it.id != pick.id && it.id != 3L }
+        p.playNext(add)
+        assertEquals(listOf(pick.id, add.id), q.upNext.map { it.id })
+    }
+
+    @Test
+    fun unlockedAddPlaysNext() = runTest {
+        lockedParty(locked = false)
+        player.playNext(lib[9])
+        assertEquals(10L, queue.peekNext()?.id)
+    }
+
+    @Test
+    fun lockedNextSongCantBePulledOutByADuplicate() = runTest {
+        lockedParty()
+        assertFalse(player.replace(4, lib[1]))  // song 2 is the locked next song
+        player.playNext(lib[1])
+        assertEquals(listOf(2L, 3L, 4L, 5L), queue.upNext.take(4).map { it.id })
+    }
+
+    @Test
+    fun replacingASongThatAlreadyStartedPlaysThePickNext() = runTest {  // the song changed while the library was open
+        player.start(PlayOrder.ByDateAdded(false))
+        assertFalse(player.replace(1, lib[9]))
+        assertEquals(10L, queue.peekNext()?.id)
+    }
+
+    @Test
+    fun stopWhileASkipIsLoadingStaysStopped() = runTest {
+        player.start(PlayOrder.ByDateAdded(false))  // nothing preloaded: Skip opens song 2 itself
+        access.onOpen = { access.onOpen = {}; player.stop() }
+        player.skip()
+        assertEquals(PartyPlayer.State.STOPPED, player.state)
+        assertTrue(engine.paused)
+        assertEquals(1, engine.loads.size)
+        assertEquals(listOf(7), access.closed)
+    }
+
+    @Test
+    fun aJumpsOwnBlendDoesNotBlockTheNextJump() = runTest {
+        player.start(PlayOrder.ByDateAdded(false))
+        engine.events += EngineEvent.NeedNext(1)
+        player.pump()
+        assertTrue(player.seek(60.0))
+        engine.mixing = true  // the seek's 0.3 s blend
+        engine.position = 60.1
+        assertTrue(player.canSeek())
+        engine.position = 61.0  // much later: a real mix
+        assertFalse(player.canSeek())
+        engine.events += EngineEvent.NeedNext(1)  // the seek reloads song 2
+        player.pump()
+        engine.events += EngineEvent.TrackStarted(2)
+        player.pump()
+        engine.position = 1.0  // the new song's start, the old one still fading out
+        assertFalse(player.canSeek())
     }
 }

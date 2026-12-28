@@ -117,12 +117,17 @@ class PartyPlayer(
         private set
 
     private var starting = false
+    /** Bumped by start() and stop(): a song that finishes loading after either is dropped, not played. */
+    private var generation = 0
+    /** A seek's own short blend ends at this song position; until then mixing() is that blend, not a mix between songs. */
+    private var seekBlendEndSec = -1.0
 
     /** A second start while one is still opening its first song (a double tap) is ignored. */
     suspend fun start(order: PlayOrder) {
         if (starting) return
         starting = true
         try {
+            generation++
             queue.start(order)
             preloaded = null
             playCurrent()
@@ -134,6 +139,7 @@ class PartyPlayer(
 
     /** Plays queue.current right away (fading out whatever is playing), skipping unplayable songs. */
     private suspend fun playCurrent() {
+        val gen = generation
         var failed = 0
         var last = ""
         repeat(MAX_ATTEMPTS) {
@@ -144,6 +150,7 @@ class PartyPlayer(
             }
             var reason = ""
             val p = prepare(t) { reason = it }
+            if (gen != generation) { p?.let { access.closeFd(it.fd) }; return }  // stopped while it loaded
             if (p != null) {
                 problem = null
                 playNow(t, p)
@@ -159,6 +166,7 @@ class PartyPlayer(
 
     private fun playNow(t: Track, p: Prepared) {
         engine.playNow(p.fd, p.ext, p.gainDb, p.edges, t.id, p.startSec ?: -1.0)
+        seekBlendEndSec = p.startSec?.let { it + SEEK_BLEND_SEC } ?: -1.0
         engine.setMasterGain(gainFor(settings.volume))
         if (state == State.PAUSED || engineStopped) engine.resume()
         engineStopped = false
@@ -167,8 +175,52 @@ class PartyPlayer(
         state = State.PLAYING
     }
 
+    /**
+     * The next song is locked in: its mix starts within [NEXT_LOCK_SEC] (a change now could leave nothing loaded in
+     * time for it), or last call is on. Queue edits that would change the next song are refused, or go after it.
+     */
+    fun nextLocked(): Boolean {
+        if (state == State.STOPPED) return false
+        val at = engine.nextTransitionAtSec()
+        return lastCall || (at >= 0 && at - engine.positionSec() <= NEXT_LOCK_SEC)
+    }
+
+    /**
+     * Swaps the coming-up song [oldId] for [t] in its place. When it can't (it is the locked-in next song, or it has
+     * already started), [t] plays next instead, after a locked-in song, and false is returned.
+     */
+    fun replace(oldId: Long, t: Track): Boolean {
+        val next = queue.peekNext()?.id
+        // swapping the next song, or pulling it out of its slot as a duplicate, would reload it inside the lock
+        if (!(nextLocked() && (oldId == next || t.id == next)) && queue.replace(oldId, t)) return true
+        playNext(t)
+        return false
+    }
+
+    /** Indices refer to [PartyQueue.upNext], where 0 is the next song. */
+    fun move(from: Int, to: Int): Boolean {
+        if ((from == 0 || to == 0) && nextLocked()) return false
+        queue.move(from, to)
+        return true
+    }
+
+    fun remove(index: Int): Boolean {
+        if (index == 0 && nextLocked()) return false
+        queue.remove(index)
+        return true
+    }
+
+    /** Plays [t] next, or right after the next song once that one is locked in. */
+    fun playNext(t: Track) {
+        if (!nextLocked()) return queue.playNext(t)
+        if (t.id == queue.peekNext()?.id) return  // already locked in as the next song
+        queue.peekNext()?.takeIf { it.id != queue.upNext.firstOrNull()?.id }?.let { queue.playNext(it) }  // pin a keep-going pick
+        queue.playNext(t, at = 1)
+    }
+
     /** A seek would neither cut into a mix between songs nor undo last call. */
-    fun canSeek() = state != State.STOPPED && !lastCall && queue.current != null && !engine.mixing()
+    fun canSeek() = state != State.STOPPED && !lastCall && queue.current != null &&
+        (!engine.mixing() || engine.positionSec() < seekBlendEndSec)
 
     /**
      * Restarts the current song at [sec] (a 0.3 s blend), resuming if paused once [focus] grants the audio; false if
@@ -195,9 +247,11 @@ class PartyPlayer(
 
     private suspend fun preloadNext() {
         if (lastCall) return
+        val gen = generation
         repeat(MAX_ATTEMPTS) {
             val t = queue.peekNext() ?: return
             val p = prepare(t)
+            if (gen != generation) { p?.let { access.closeFd(it.fd) }; return }  // stopped while it loaded
             if (p != null) {
                 engine.setNext(p.fd, p.ext, p.gainDb, p.edges, t.id)
                 preloaded = t
@@ -214,6 +268,7 @@ class PartyPlayer(
             when (ev) {
                 is EngineEvent.TrackStarted -> preloaded?.takeIf { it.id == ev.token }?.let { started ->
                     preloaded = null
+                    seekBlendEndSec = -1.0  // a real song change: any mixing now is the mix between songs
                     currentEndSec = preloadedEndSec
                     currentDurSec = preloadedDurSec
                     // the queue may have changed since this song was loaded: follow what is actually playing
@@ -293,6 +348,7 @@ class PartyPlayer(
         preloaded = null
         engineStopped = true
         state = State.STOPPED
+        generation++
     }
 
     fun pause() {
@@ -325,5 +381,7 @@ class PartyPlayer(
         const val BALANCED_LUFS = -14.0
         const val PARTY_BOOST_LUFS = -10.0
         private const val MAX_ATTEMPTS = 25
+        const val NEXT_LOCK_SEC = 15.0
+        private const val SEEK_BLEND_SEC = 0.5  // the engine's 0.3 s playNow fade, with room
     }
 }

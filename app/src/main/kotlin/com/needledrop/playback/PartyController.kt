@@ -1,5 +1,7 @@
 package com.needledrop.playback
 
+import androidx.core.content.ContextCompat
+import android.widget.Toast
 import android.content.Context
 import android.media.AudioAttributes
 import android.media.AudioFocusRequest
@@ -64,6 +66,10 @@ data class PartyUiState(
     val durationSec: Double? = null,
     /** The seek bar works: a party song is playing, with no mix between songs and no last call under way. */
     val seekable: Boolean = false,
+    /** The next song can't change: its mix starts within 15 s, or last call is on. */
+    val nextLocked: Boolean = false,
+    /** Last call is under way: no next song plays. */
+    val lastCall: Boolean = false,
     /** Speaker delay applied to everything shown on screen (calibrated, else Oboe's estimate, else 0). */
     val displayLatencyMs: Int = 0,
     val latencyCalibrated: Boolean = false,
@@ -280,6 +286,8 @@ class PartyController(
             lastCallAtMs = lastCallTimer.endAtMs,
             durationSec = player.currentDurationSec,
             seekable = player.state != PartyPlayer.State.STOPPED && !djActive() && player.canSeek(),
+            nextLocked = player.nextLocked(),
+            lastCall = player.lastCall,
         )
         val active = _state.value.active
         if (wasActive && !active) partyOver()
@@ -409,9 +417,41 @@ class PartyController(
     fun setPartyBoost(on: Boolean) = scope.launch { player.setPartyBoost(on); publish() }
     fun setBeatmix(on: Boolean) = scope.launch { player.setBeatmix(on); publish() }
     fun setMinSongSec(sec: Int) = scope.launch { settings.minSongSec = sec; publish() }
-    fun playNext(t: Track) = scope.launch { queue.playNext(t); publish() }
-    fun move(from: Int, to: Int) = scope.launch { queue.move(from, to); publish() }
-    fun remove(i: Int) = scope.launch { queue.remove(i); publish() }
+    fun playNext(t: Track) = scope.launch { player.playNext(t); publish() }
+    fun move(from: Int, to: Int) = scope.launch { player.move(from, to); publish() }
+    fun remove(i: Int) = scope.launch { player.remove(i); publish() }
+    /** Swaps the coming-up song [oldId] for [t] in its place; refused for the next song in its last 15 s. */
+    fun replace(oldId: Long, t: Track) = scope.launch {
+        if (!player.replace(oldId, t)) {  // too close to the mix, or the song already started: the pick went next instead
+            val next = queue.peekNext()
+            say(if (next?.id == t.id) "${t.title} plays next." else "Too close to the mix: ${t.title} plays after ${next?.title}.")
+        }
+        publish()
+    }
+
+    private fun say(msg: String) = ContextCompat.getMainExecutor(context).execute { Toast.makeText(context, msg, Toast.LENGTH_LONG).show() }
+
+    private var nudging = false
+    /** ⏪/⏩: jumps [deltaSec] from where the listener is. A jump asked for while one is still loading is dropped. */
+    fun nudge(deltaSec: Double) = scope.launch {
+        if (djActive() || nudging) return@launch
+        nudging = true
+        try {
+            val heard = LatencyCalibrator.displayPositionSec(engine.positionSec(), _state.value.displayLatencyMs)
+            player.seek((heard + deltaSec).coerceAtLeast(0.0), ::focusGranted)
+        } finally {
+            nudging = false
+        }
+        publish()
+    }
+
+    /** ⏹: the party ends now, as at the end of last call (a pending last call is cancelled). Start plays a new shuffle. */
+    fun stop() = scope.launch {
+        if (djActive() || !_state.value.active) return@launch
+        lastCallTimer.cancel()
+        lastCallEnding = false
+        endLastCall()
+    }
     fun switchOrder(o: PlayOrder) = scope.launch { queue.switchOrder(o); publish() }
 
     /** False when Do Not Disturb access hasn't been granted (UI then opens the settings screen). */
