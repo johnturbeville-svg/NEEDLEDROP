@@ -29,6 +29,9 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.window.core.layout.WindowWidthSizeClass
+import androidx.compose.foundation.layout.padding
+import androidx.compose.ui.unit.dp
+import com.needledrop.domain.Track
 import com.needledrop.domain.PlayOrder
 import com.needledrop.domain.engine.DjStatus
 import com.needledrop.library.PlaylistSummary
@@ -73,7 +76,7 @@ private fun App(vm: PartyViewModel) {
         if ((screen == Screen.Dj || screen == Screen.Library) && vm.dj.value.mode == DjStatus.PARTY) screen = Screen.Party
     }
     var showOrder by remember { mutableStateOf(false) }
-    var showQueue by remember { mutableStateOf(false) }
+    var pick by remember { mutableStateOf<Pick?>(null) }  // the library, open to choose a song for the party
     val eq by vm.party.eq.collectAsState()
     var eqSheet by remember { mutableStateOf<Boolean?>(null) }  // null: hidden; true: from Settings (rename / delete)
     var showLastCall by remember { mutableStateOf(false) }
@@ -166,7 +169,19 @@ private fun App(vm: PartyViewModel) {
         return
     }
 
+    pick?.let { p ->
+        BackHandler { pick = null }
+        LibraryScreen(tracks, onPick = { p.onPick(it); pick = null }, onBack = { pick = null }, pickLabel = p.label)
+        return
+    }
+
     val wide = currentWindowAdaptiveInfo().windowSizeClass.windowWidthSizeClass != WindowWidthSizeClass.COMPACT
+    val replace = { old: Track -> pick = Pick("Replace with this") { vm.party.replace(old.id, it) } }
+    val queue = @Composable { m: Modifier, collapsible: Boolean ->
+        UpNextList(s.upNext, s.nextLocked, onAdd = { pick = Pick("Play next") { vm.party.playNext(it) } },
+            onMove = { a, b -> vm.party.move(a, b) }, onRemove = { vm.party.remove(it) }, onReplace = replace,
+            onSave = { name -> vm.savePlaylist(name, s.upNext.map { it.id }) }, modifier = m, collapsible = collapsible)
+    }
     val party = @Composable { m: Modifier ->
         PartyScreen(
             s,
@@ -193,25 +208,24 @@ private fun App(vm: PartyViewModel) {
             onLastCall = { showLastCall = true },
             daylight = daylight,
             onDaylight = vm::toggleDaylight,
+            onNudge = { vm.party.nudge(it) },
+            onStop = { vm.party.stop() },
+            onReplaceNext = { s.next?.let(replace) },
+            queue = if (wide) null else ({ qm -> queue(qm, true) }),
         )
-    }
-    val queue = @Composable { m: Modifier ->
-        QueueScreen(s.upNext, tracks, { vm.party.playNext(it) }, { a, b -> vm.party.move(a, b) }, { vm.party.remove(it) },
-            { name -> vm.savePlaylist(name, s.upNext.map { it.id }) }, m)
     }
 
     if (wide) {
         Row(Modifier.fillMaxSize()) {
             party(Modifier.weight(1f))
             VerticalDivider()
-            queue(Modifier.weight(1f))
+            queue(Modifier.weight(1f).padding(16.dp), false)
         }
     } else {
         party(Modifier)
     }
 
     eqSheetHost()
-    if (showQueue) ModalBottomSheet(onDismissRequest = { showQueue = false }) { queue(Modifier) }
     if (showOrder) ModalBottomSheet(onDismissRequest = { showOrder = false }) {
         OrderPicker(tracks, playlists, onPick = {
             if (s.active) vm.party.switchOrder(it) else vm.party.start(it)
@@ -219,3 +233,6 @@ private fun App(vm: PartyViewModel) {
         })
     }
 }
+
+/** What the library is open for: its row action [label] and what a picked song does. */
+private class Pick(val label: String, val onPick: (Track) -> Unit)
