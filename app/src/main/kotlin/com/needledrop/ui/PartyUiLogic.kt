@@ -18,12 +18,11 @@ object PartyUiLogic {
         else -> "Speaker delay: not measured yet"
     }
 
-    /** [kind] is the engine's planned transition: 2 = beatmix (0 cold / 1 fade / -1 unknown read as "Next"). */
-    fun nextLabel(next: Track?, secondsToNext: Double?, kind: Int = -1): String {
-        next ?: return ""
-        val head = if (kind == 2) "Beatmix into ${next.title}" else "Next: ${next.title}"
-        if (secondsToNext == null) return head
+    /** When the planned mix into the next song starts: [kind] 2 = beatmix, 1 = fade, else a plain start. */
+    fun mixLabel(secondsToNext: Double?, kind: Int): String {
+        secondsToNext ?: return ""
         val s = secondsToNext.roundToInt()
+        val head = when (kind) { 2 -> "Beatmix"; 1 -> "Fade"; else -> "Starts" }
         return "$head in ${s / 60}:${"%02d".format(s % 60)}"
     }
 

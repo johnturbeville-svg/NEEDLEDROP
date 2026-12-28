@@ -183,7 +183,6 @@ private fun App(vm: PartyViewModel) {
                 }
             },
             onOrder = { showOrder = true },
-            onQueue = if (wide) null else ({ showQueue = true }),
             onSettings = { screen = Screen.Settings },
             modifier = m,
             onDj = { vm.party.enterDj(); screen = Screen.Dj },

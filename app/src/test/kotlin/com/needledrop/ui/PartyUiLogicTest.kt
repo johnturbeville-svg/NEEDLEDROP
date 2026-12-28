@@ -17,10 +17,11 @@ class PartyUiLogicTest {
         assertEquals("Speaker delay: not measured yet", PartyUiLogic.speakerDelayLabel(0, false, null))
     }
 
-    @Test fun nextLabelNamesBeatmix() {
-        assertEquals("Beatmix into Levitating in 0:32", PartyUiLogic.nextLabel(t(1, 2020, "Levitating"), 32.0, kind = 2))
-        assertEquals("Next: Levitating in 0:32", PartyUiLogic.nextLabel(t(1, 2020, "Levitating"), 32.0, kind = 1))
-        assertEquals("Beatmix into Levitating", PartyUiLogic.nextLabel(t(1, 2020, "Levitating"), null, kind = 2))
+    @Test fun mixLabelNamesTheMix() {
+        assertEquals("Beatmix in 0:32", PartyUiLogic.mixLabel(32.0, 2))
+        assertEquals("Fade in 1:05", PartyUiLogic.mixLabel(65.4, 1))
+        assertEquals("Starts in 0:09", PartyUiLogic.mixLabel(9.0, 0))
+        assertEquals("", PartyUiLogic.mixLabel(null, 2))
     }
 
     @Test fun chordAtBoundaries() {
@@ -31,13 +32,6 @@ class PartyUiLogicTest {
         assertEquals(chords[1], PartyUiLogic.chordAt(chords, 3.0))
         assertEquals(chords[2], PartyUiLogic.chordAt(chords, 99.0))
         assertNull(PartyUiLogic.chordAt(emptyList(), 2.0))
-    }
-
-    @Test fun nextLabelFormatsTime() {
-        assertEquals("Next: Levitating in 1:05", PartyUiLogic.nextLabel(t(1, 2020, "Levitating"), 65.4))
-        assertEquals("Next: Levitating in 0:09", PartyUiLogic.nextLabel(t(1, 2020, "Levitating"), 9.0))
-        assertEquals("Next: Levitating", PartyUiLogic.nextLabel(t(1, 2020, "Levitating"), null))
-        assertEquals("", PartyUiLogic.nextLabel(null, 10.0))
     }
 
     @Test fun volumeLabelShowsZeroToHundredForBothStepModes() {
