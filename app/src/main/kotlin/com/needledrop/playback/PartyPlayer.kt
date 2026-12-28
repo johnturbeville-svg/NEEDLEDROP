@@ -168,6 +168,39 @@ class PartyPlayer(
     }
 
     /** A seek would neither cut into a mix between songs nor undo last call. */
+    /**
+     * The next song is locked in: its mix starts within [NEXT_LOCK_SEC] (a change now could leave nothing loaded in
+     * time for it), or last call is on. Queue edits that would change the next song are refused, or go after it.
+     */
+    fun nextLocked(): Boolean {
+        if (state == State.STOPPED) return false
+        val at = engine.nextTransitionAtSec()
+        return lastCall || (at >= 0 && at - engine.positionSec() <= NEXT_LOCK_SEC)
+    }
+
+    /** Indices refer to [PartyQueue.upNext], where 0 is the next song. */
+    fun replace(oldId: Long, t: Track): Boolean =
+        !(oldId == queue.peekNext()?.id && nextLocked()) && queue.replace(oldId, t)
+
+    fun move(from: Int, to: Int): Boolean {
+        if ((from == 0 || to == 0) && nextLocked()) return false
+        queue.move(from, to)
+        return true
+    }
+
+    fun remove(index: Int): Boolean {
+        if (index == 0 && nextLocked()) return false
+        queue.remove(index)
+        return true
+    }
+
+    /** Plays [t] next, or right after the next song once that one is locked in. */
+    fun playNext(t: Track) {
+        if (!nextLocked()) return queue.playNext(t)
+        queue.peekNext()?.takeIf { it.id != queue.upNext.firstOrNull()?.id }?.let { queue.playNext(it) }  // pin a keep-going pick
+        queue.playNext(t, at = 1)
+    }
+
     fun canSeek() = state != State.STOPPED && !lastCall && queue.current != null && !engine.mixing()
 
     /**
@@ -325,5 +358,6 @@ class PartyPlayer(
         const val BALANCED_LUFS = -14.0
         const val PARTY_BOOST_LUFS = -10.0
         private const val MAX_ATTEMPTS = 25
+        const val NEXT_LOCK_SEC = 15.0
     }
 }
