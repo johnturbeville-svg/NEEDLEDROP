@@ -107,6 +107,8 @@ interface EngineApi {
     fun playNow(fd: Int, ext: String, gainDb: Double, edges: Edges, token: Long, startSec: Double = -1.0): Boolean
     fun setNext(fd: Int, ext: String, gainDb: Double, edges: Edges, token: Long): Boolean
     fun clearNext()
+    /** Drops every song at once, no fade: the party is over (a later playNow starts clean). */
+    fun dropAll()
     fun skip()
     fun pause()
     fun resume()

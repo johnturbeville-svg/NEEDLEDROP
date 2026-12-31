@@ -34,8 +34,8 @@ fun UpNextList(
     upNext: List<Track>,
     nextLocked: Boolean,
     onAdd: () -> Unit,
-    onMove: (Int, Int) -> Unit,
-    onRemove: (Int) -> Unit,
+    onMove: (Track, Int) -> Unit,  // the song and its step: -1 up, 1 down
+    onRemove: (Track) -> Unit,
     onReplace: (Track) -> Unit,
     onSave: (String) -> Unit,
     modifier: Modifier = Modifier,
@@ -65,10 +65,10 @@ fun UpNextList(
                     Text(t.title, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     Text(t.artist, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
-                RowButton("↑", "Move ${t.title} up", enabled = !(i == 1 && nextLocked)) { onMove(i, i - 1) }  // up into the locked next slot
-                RowButton("↓", "Move ${t.title} down", enabled = i < upNext.lastIndex) { onMove(i, i + 1) }
+                RowButton("↑", "Move ${t.title} up", enabled = !(i == 1 && nextLocked)) { onMove(t, -1) }  // up into the locked next slot
+                RowButton("↓", "Move ${t.title} down", enabled = i < upNext.lastIndex) { onMove(t, 1) }
                 RowButton("⇄", "Replace ${t.title}") { onReplace(t) }
-                RowButton("✕", "Remove ${t.title}") { onRemove(i) }
+                RowButton("✕", "Remove ${t.title}") { onRemove(t) }
             }
         }
         if ((all || rows.size <= COLLAPSED_ROWS) && upNext.isNotEmpty()) item {

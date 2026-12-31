@@ -11,9 +11,12 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.semantics.SemanticsActions
 import com.needledrop.domain.Track
 import com.needledrop.playback.PartyUiState
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -88,6 +91,34 @@ class PartyScreenTest {
         rule.onNodeWithContentDescription("Forward 10 seconds").performTouchInput { up() }
         rule.mainClock.advanceTimeBy(100)
         assertEquals(listOf(10.0, 10.0), nudges)
+    }
+
+    @Test
+    fun aScreenReaderTapAfterAHoldStillJumps() {  // TalkBack's double tap clicks with no touch
+        show(playing)
+        rule.mainClock.autoAdvance = false
+        val fwd = rule.onNodeWithContentDescription("Forward 10 seconds")
+        fwd.performTouchInput { down(center) }
+        rule.mainClock.advanceTimeBy(600)
+        fwd.performTouchInput { up() }
+        rule.mainClock.advanceTimeBy(100)
+        fwd.performSemanticsAction(SemanticsActions.OnClick)
+        rule.mainClock.advanceTimeBy(100)
+        assertEquals(listOf(10.0, 10.0), nudges)
+    }
+
+    @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)  // real text metrics
+    fun headerFitsInDaylight() {  // daylight's bigger type stood Settings one letter per line
+        rule.setContent {
+            NdTheme(daylight = true) {
+                PartyScreen(playing, onStart = {}, onPlayPause = {}, onSkip = {}, onVolumeDown = {}, onVolumeUp = {}, onDnd = {},
+                    onOrder = {}, onSettings = {}, eqName = "JBL Flip", onLastCall = {}, daylight = true, onDaylight = {})
+            }
+        }
+        val line = rule.onNodeWithText("Mute alerts", useUnmergedTree = true).fetchSemanticsNode().size.height
+        val settings = rule.onNodeWithText("Settings", useUnmergedTree = true).fetchSemanticsNode().size.height
+        assertTrue("Settings is $settings px tall, one line is $line", settings < line * 1.5)
     }
 
     @Test

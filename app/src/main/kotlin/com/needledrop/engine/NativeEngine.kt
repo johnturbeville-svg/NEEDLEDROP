@@ -32,6 +32,7 @@ class NativeEngine : EngineApi, DjApi {
         nativeSetNext(handle, fd, ext, gainDb, edges.toArray(), token)
 
     override fun clearNext() = nativeClearNext(handle)
+    override fun dropAll() = nativeDropAll(handle)
     override fun skip() = nativeSkip(handle)
     override fun pause() = nativePause(handle)
     override fun resume() = nativeResume(handle)
@@ -113,6 +114,7 @@ class NativeEngine : EngineApi, DjApi {
         @JvmStatic private external fun nativePlayNow(h: Long, fd: Int, ext: String, gainDb: Double, edges: DoubleArray, token: Long, startSec: Double): Boolean
         @JvmStatic private external fun nativeSetNext(h: Long, fd: Int, ext: String, gainDb: Double, edges: DoubleArray, token: Long): Boolean
         @JvmStatic private external fun nativeClearNext(h: Long)
+        @JvmStatic private external fun nativeDropAll(h: Long)
         @JvmStatic private external fun nativeSkip(h: Long)
         @JvmStatic private external fun nativePause(h: Long)
         @JvmStatic private external fun nativeResume(h: Long)

@@ -179,7 +179,7 @@ private fun App(vm: PartyViewModel) {
     val replace = { old: Track -> pick = Pick("Replace with this") { vm.party.replace(old.id, it) } }
     val queue = @Composable { m: Modifier, collapsible: Boolean ->
         UpNextList(s.upNext, s.nextLocked, onAdd = { pick = Pick("Play next") { vm.party.playNext(it) } },
-            onMove = { a, b -> vm.party.move(a, b) }, onRemove = { vm.party.remove(it) }, onReplace = replace,
+            onMove = { t, step -> vm.party.move(t.id, step) }, onRemove = { vm.party.remove(it.id) }, onReplace = replace,
             onSave = { name -> vm.savePlaylist(name, s.upNext.map { it.id }) }, modifier = m, collapsible = collapsible)
     }
     val party = @Composable { m: Modifier ->

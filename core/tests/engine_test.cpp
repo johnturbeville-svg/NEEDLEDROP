@@ -557,3 +557,29 @@ TEST(EngineTest, playNowStartsWhereToldAndKeepsTheEdges) {  // a seek: the edges
   renderSec(e, 0.5);
   EXPECT_NEAR(e.positionSec(), 5.5, 0.05);
 }
+
+TEST(EngineTest, dropAllStopsEverySongAtOnce) {  // Start after Stop must not play the old song's fade-out
+  nd::Engine e(kRate, false);
+  e.playNow(dec(sine(440, -12, 10, kRate)), 0, cold(10), 1);
+  renderSec(e, 1.0);
+  e.dropAll();
+  e.pause();
+  renderSec(e, 0.1);
+  e.playNow(dec(silence(5, kRate)), 0, cold(5), 2);
+  e.resume();
+  auto out = renderSec(e, 0.5);
+  EXPECT_LT(rmsDb(out, 0.0, 0.5), -80.0);
+}
+
+TEST(EngineTest, playNowWhilePausedWaitsSilentlyAtTheNewSpot) {  // a jump while paused stays paused, then plays clean
+  nd::Engine e(kRate, false);
+  e.playNow(dec(sine(440, -12, 10, kRate)), 0, cold(10), 1);
+  renderSec(e, 1.0);
+  e.pause();
+  e.playNow(dec(silence(10, kRate)), 0, cold(10), 2, 3.0);
+  renderSec(e, 0.1);
+  EXPECT_NEAR(e.positionSec(), 3.0, 0.05);
+  e.resume();
+  auto out = renderSec(e, 0.5);
+  EXPECT_LT(rmsDb(out, 0.0, 0.5), -80.0);
+}

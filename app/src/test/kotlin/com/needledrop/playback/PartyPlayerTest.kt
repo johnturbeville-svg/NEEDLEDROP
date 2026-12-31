@@ -34,6 +34,8 @@ class FakeEngine : EngineApi {
     override fun playNow(fd: Int, ext: String, gainDb: Double, edges: Edges, token: Long, startSec: Double) = true.also { loads += Load("now", token, gainDb, edges, startSec) }
     override fun setNext(fd: Int, ext: String, gainDb: Double, edges: Edges, token: Long) = true.also { loads += Load("next", token, gainDb, edges) }
     override fun clearNext() { cleared++ }
+    var drops = 0
+    override fun dropAll() { drops++ }
     override fun skip() { skipped++ }
     override fun pause() { paused = true }
     override fun resume() { paused = false }
@@ -444,15 +446,6 @@ class PartyPlayerTest {
     }
 
     @Test
-    fun seekWhilePausedResumes() = runTest {
-        player.start(PlayOrder.ByDateAdded(false))
-        player.pause()
-        player.seek(30.0)
-        assertEquals(PartyPlayer.State.PLAYING, player.state)
-        assertFalse(engine.paused)
-    }
-
-    @Test
     fun noSeekDuringAMix() = runTest {
         player.start(PlayOrder.ByDateAdded(false))
         engine.mixing = true
@@ -488,12 +481,47 @@ class PartyPlayerTest {
     }
 
     @Test
-    fun seekWhilePausedNeedsTheAudio() = runTest {  // e.g. a call, or the speaker just dropped out
+    fun aJumpWhilePausedStaysPaused() = runTest {
         player.start(PlayOrder.ByDateAdded(false))
         player.pause()
-        assertFalse(player.seek(30.0) { false })
+        assertTrue(player.seek(30.0))
         assertEquals(PartyPlayer.State.PAUSED, player.state)
-        assertEquals(1, engine.loads.size)
+        assertTrue(engine.paused)
+        assertEquals(30.0, engine.loads.last().startSec, 0.0)
+    }
+
+    @Test
+    fun stopDropsTheOldSongSoStartCantReplayIt() = runTest {  // its last 0.3 s used to bleed into the new party
+        player.start(PlayOrder.ByDateAdded(false))
+        player.stop()
+        assertEquals(1, engine.drops)
+    }
+
+    @Test
+    fun nextStaysLockedWhileAJumpReloadsIt() = runTest {  // the engine drops its next song on a jump; 9 s left is too close
+        player.start(PlayOrder.ByDateAdded(false))
+        engine.position = 190.0
+        engine.nextAt = -1.0
+        assertTrue(player.nextLocked())
+    }
+
+    @Test
+    fun switchingPlayOrderNearTheMixKeepsTheNextSong() = runTest {
+        lockedParty()
+        player.switchOrder(PlayOrder.ByDateAdded(true))
+        assertEquals(listOf(2L, 10L, 9L), queue.upNext.take(3).map { it.id })
+    }
+
+    @Test
+    fun editsFollowTheSongWhenTheListShifts() = runTest {  // a song change between seeing the row and tapping it
+        player.start(PlayOrder.ByDateAdded(false))
+        engine.events += EngineEvent.NeedNext(1)
+        player.pump()
+        engine.events += EngineEvent.TrackStarted(2)
+        player.pump()  // up next is now 3, 4, 5...
+        assertTrue(player.remove(5))
+        assertTrue(player.move(4, 1))
+        assertEquals(listOf(3L, 6L, 4L), queue.upNext.take(3).map { it.id })
     }
 
     @Test
@@ -555,10 +583,10 @@ class PartyPlayerTest {
     @Test
     fun movingIntoTheNextSlotIsRefusedNearTheMix() = runTest {
         lockedParty()
-        assertFalse(player.move(1, 0))
-        assertFalse(player.remove(0))
+        assertFalse(player.move(3, -1))  // song 3 up into the next slot
+        assertFalse(player.remove(2))  // the next song
         assertEquals(2L, queue.peekNext()?.id)
-        assertTrue(player.move(2, 1))
+        assertTrue(player.move(4, -1))
         assertEquals(listOf(2L, 4L, 3L), queue.upNext.take(3).map { it.id })
     }
 

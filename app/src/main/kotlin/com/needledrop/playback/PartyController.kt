@@ -394,13 +394,14 @@ class PartyController(
 
     override fun togglePause() {
         scope.launch {
-            if (player.state == PartyPlayer.State.PLAYING) player.pause() else if (focusGranted()) player.resume()
+            if (player.state == PartyPlayer.State.PLAYING) player.pause()
+            else if (player.state == PartyPlayer.State.PAUSED && focusGranted()) player.resume()  // stopped: nothing to resume, keep off the audio
             publish()
         }
     }
 
     fun skip() = scope.launch { if (!djActive()) player.skip(); publish() }
-    fun seek(sec: Double) = scope.launch { if (!djActive()) player.seek(sec, ::focusGranted); publish() }  // the decks own the music in DJ Mode
+    fun seek(sec: Double) = scope.launch { if (!djActive()) player.seek(sec); publish() }  // the decks own the music in DJ Mode
     /** Bluetooth speaker gone: silence at once, from the caller's thread, so nothing plays out of the phone. */
     fun becomingNoisy(): Job {
         if (_state.value.active) pauseNow()
@@ -418,8 +419,8 @@ class PartyController(
     fun setBeatmix(on: Boolean) = scope.launch { player.setBeatmix(on); publish() }
     fun setMinSongSec(sec: Int) = scope.launch { settings.minSongSec = sec; publish() }
     fun playNext(t: Track) = scope.launch { player.playNext(t); publish() }
-    fun move(from: Int, to: Int) = scope.launch { player.move(from, to); publish() }
-    fun remove(i: Int) = scope.launch { player.remove(i); publish() }
+    fun move(id: Long, step: Int) = scope.launch { player.move(id, step); publish() }
+    fun remove(id: Long) = scope.launch { player.remove(id); publish() }
     /** Swaps the coming-up song [oldId] for [t] in its place; refused for the next song in its last 15 s. */
     fun replace(oldId: Long, t: Track) = scope.launch {
         if (!player.replace(oldId, t)) {  // too close to the mix, or the song already started: the pick went next instead
@@ -438,7 +439,7 @@ class PartyController(
         nudging = true
         try {
             val heard = LatencyCalibrator.displayPositionSec(engine.positionSec(), _state.value.displayLatencyMs)
-            player.seek((heard + deltaSec).coerceAtLeast(0.0), ::focusGranted)
+            player.seek((heard + deltaSec).coerceAtLeast(0.0))
         } finally {
             nudging = false
         }
@@ -452,7 +453,7 @@ class PartyController(
         lastCallEnding = false
         endLastCall()
     }
-    fun switchOrder(o: PlayOrder) = scope.launch { queue.switchOrder(o); publish() }
+    fun switchOrder(o: PlayOrder) = scope.launch { player.switchOrder(o); publish() }
 
     /** False when Do Not Disturb access hasn't been granted (UI then opens the settings screen). */
     fun toggleDnd(): Boolean {

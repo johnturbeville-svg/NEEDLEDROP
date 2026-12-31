@@ -114,9 +114,18 @@ class PartyQueue(
         return true
     }
 
-    private fun setUpNext(ids: List<Long>) {
+    /** Writes [shown] (the new order of [upNext]) back; an unavailable song stays after the shown song it followed. */
+    private fun setUpNext(shown: List<Long>) {
+        val keep = shown.toSet()
+        val avail = availableById().keys
+        val hiddenAfter = mutableMapOf<Long?, MutableList<Long>>()  // null: before the first shown song
+        var prev: Long? = null
+        for (id in upNextIds) {
+            if (id in avail) { if (id in keep) prev = id } else if (id !in keep) hiddenAfter.getOrPut(prev) { mutableListOf() } += id
+        }
         upNextIds.clear()
-        upNextIds += ids
+        upNextIds += hiddenAfter[null].orEmpty()
+        for (id in shown) { upNextIds += id; upNextIds += hiddenAfter[id].orEmpty() }
         similarPeek = null
         changed()
     }
@@ -126,9 +135,7 @@ class PartyQueue(
         val ids = upNext.map { it.id }.toMutableList()
         if (from !in ids.indices || to !in ids.indices) return
         ids.add(to, ids.removeAt(from))
-        upNextIds.clear()
-        upNextIds += ids
-        changed()
+        setUpNext(ids)
     }
 
     /** Index refers to [upNext]. */
@@ -136,9 +143,7 @@ class PartyQueue(
         val ids = upNext.map { it.id }.toMutableList()
         if (index !in ids.indices) return
         ids.removeAt(index)
-        upNextIds.clear()
-        upNextIds += ids
-        changed()
+        setUpNext(ids)
     }
 
     fun switchOrder(order: PlayOrder) {
