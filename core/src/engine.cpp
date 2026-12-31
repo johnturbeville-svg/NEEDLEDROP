@@ -19,7 +19,7 @@ constexpr double kLateMixSec = 0.02;          // a beatmix started later than th
 constexpr double kLateFadeSec = 2.0;          // the crossfade used instead
 
 struct Command {
-  enum Type { PlayNow, SetNext, ClearNext, Skip, EnterDj, ExitDj, DjLoad, DjPlay, DjKeyLock, DjLoop, DjSync, DjSetGrid } type;
+  enum Type { PlayNow, SetNext, ClearNext, DropAll, Skip, EnterDj, ExitDj, DjLoad, DjPlay, DjKeyLock, DjLoop, DjSync, DjSetGrid } type;
   Voice* voice;
   int deck = 0;
   double value = 0;
@@ -221,6 +221,15 @@ struct Engine::Impl final : DjHost {
     slot->start = startGain;
   }
 
+  // Drops what is playing at once: a stop, or a play-now while paused (a fade would wait and play on resume).
+  void dropPlaying() {
+    retire(mixOut);
+    ramping = false;
+    for (auto& f : fades) retire(f.v);
+    retire(cur);
+    limiter.reset();  // its 5 ms look-ahead still holds the old song
+  }
+
   // Stop a beatmix in progress (skip / play now): both songs fade out quickly.
   void abortMix() {
     if (!mixOut) return;
@@ -278,8 +287,12 @@ struct Engine::Impl final : DjHost {
             retire(c.voice);
             break;
           }
-          abortMix();
-          startFade(cur, kPlayNowFadeSec);
+          if (paused.load()) {
+            dropPlaying();
+          } else {
+            abortMix();
+            startFade(cur, kPlayNowFadeSec);
+          }
           retire(next);
           next = c.voice;
           promoteNext();
@@ -295,6 +308,12 @@ struct Engine::Impl final : DjHost {
           break;
         case Command::ClearNext:
           if (djMode != 2) retire(next);
+          break;
+        case Command::DropAll:
+          if (djMode == 2) break;
+          dropPlaying();
+          retire(next);
+          emptySent = true;  // a stop, not a queue that ran dry
           break;
         case Command::Skip:
           if (djMode == 2) break;
@@ -459,6 +478,10 @@ struct Engine::Impl final : DjHost {
       }
       done += n;
     }
+    publishState();
+  }
+
+  void publishState() {
     position.store(cur ? cur->positionSec() : 0.0);
     bool fading = mixOut != nullptr;
     for (const auto& f : fades) fading = fading || f.v != nullptr;
@@ -606,6 +629,13 @@ void Engine::clearNext() {
   impl_->send({Command::ClearNext, nullptr});
 }
 
+void Engine::dropAll() {
+  impl_->ctrlNextToken = -1;
+  impl_->ctrlNextKind = -1;
+  impl_->nextTransition.store(-1.0);
+  impl_->send({Command::DropAll, nullptr});
+}
+
 void Engine::skip() { impl_->send({Command::Skip, nullptr}); }
 void Engine::pause() { impl_->paused.store(true); }
 void Engine::resume() { impl_->paused.store(false); }
@@ -668,6 +698,7 @@ void Engine::render(float* out, int frames) {
   }
   if (m.paused.load()) {
     std::memset(out, 0, sizeof(float) * 2 * static_cast<size_t>(frames));
+    if (m.djMode == 0) m.publishState();  // a jump while paused shows its new spot
     return;
   }
   int done = 0;

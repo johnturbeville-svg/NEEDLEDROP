@@ -55,6 +55,7 @@ class Engine {
   void setNext(std::unique_ptr<Decoder> d, double gainDb, const EdgeAnalysis& edges, int64_t token);
   void setBeatmixAllowed(bool allowed);  // applies to transitions planned from now on
   void clearNext();
+  void dropAll();  // drops every song at once, no fade: the party is over
   void skip();  // 1.5 s fade-out of current; next starts immediately
   void pause();
   void resume();

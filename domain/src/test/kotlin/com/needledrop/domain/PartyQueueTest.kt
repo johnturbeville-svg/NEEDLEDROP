@@ -171,6 +171,16 @@ class PartyQueueTest {
     }
 
     @Test
+    fun editsKeepAnUnpluggedSongsPlace() {  // its drive comes back: the song is still coming up where it was
+        val q = byDate()
+        lib = lib.map { if (it.id == 4L) it.copy(available = false) else it }
+        q.playNext(track(30))
+        q.remove(2)  // song 3, the one before it
+        lib = lib.map { if (it.id == 4L) it.copy(available = true) else it }
+        assertEquals(listOf(30L, 2L, 4L, 5L), q.upNext.take(4).map { it.id })
+    }
+
+    @Test
     fun replaceSwapsInPlace() {
         val q = byDate()
         assertTrue(q.replace(4, track(30)))

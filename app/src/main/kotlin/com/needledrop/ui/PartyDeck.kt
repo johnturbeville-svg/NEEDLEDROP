@@ -121,7 +121,8 @@ private fun JumpButton(text: String, description: String, enabled: Boolean, size
         while (true) { repeated = true; jump(); delay(400) }
     }
     // Stays enabled while held: each jump's short blend briefly reads as "mixing", which must not cancel the hold.
-    FilledTonalIconButton(onClick = { if (!repeated) jump() }, enabled = enabled || pressed, interactionSource = src,
+    // a hold's release clicks once (dropped); a screen reader's tap clicks without a press, so it always jumps
+    FilledTonalIconButton(onClick = { if (repeated) repeated = false else jump() }, enabled = enabled || pressed, interactionSource = src,
         modifier = Modifier.size(size).semantics { contentDescription = description }) { Text(text, fontSize = 14.sp) }
 }
 

@@ -74,13 +74,13 @@ fun PartyScreen(
             Text("Needledrop", style = MaterialTheme.typography.titleLarge)
             Row(verticalAlignment = Alignment.CenterVertically) {
                 onDaylight?.let { SunButton(daylight, it); Spacer(Modifier.width(8.dp)) }
-                FilterChip(selected = s.dndOn, onClick = onDnd, label = { Text(if (s.dndOn) "Alerts muted" else "Mute alerts") })
-                OutlinedButton(onClick = onSettings, modifier = Modifier.padding(start = 8.dp)) { Text("Settings") }
+                OutlinedButton(onClick = onSettings) { Text("Settings") }
             }
         }
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             eqName?.let { EqChip(it, onEq) }
             if (s.active) onLastCall?.let { LastCallChip(s.lastCallAtMs, rememberNowMs(s.lastCallAtMs != null), it) }
+            FilterChip(selected = s.dndOn, onClick = onDnd, label = { Text(if (s.dndOn) "Alerts muted" else "Mute alerts") })
         }
         if (!s.active || s.current == null) {
             Spacer(Modifier.weight(1f))
